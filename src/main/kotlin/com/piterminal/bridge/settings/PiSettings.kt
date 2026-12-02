@@ -36,6 +36,11 @@ class PiSettings : PersistentStateComponent<PiSettings.State> {
         var sendWithCtrlEnter: Boolean = false
         var soundOnAgentEnd: Boolean = false
         var attentionOnAgentEnd: Boolean = false
+        /**
+         * 0 is the 0.4.1 default (attention off). The first load turns attention on and stores 1,
+         * so a later uncheck still persists: the boolean itself stays default-false for XML.
+         */
+        var attentionOnAgentEndDefaultRevision: Int = 0
         var openModifiedFiles: Boolean = false
     }
 
@@ -50,11 +55,19 @@ class PiSettings : PersistentStateComponent<PiSettings.State> {
 
     override fun loadState(state: State) {
         myState = state
+        applyAttentionDefault()
     }
 
     override fun noStateLoaded() {
         myState.sendWithCtrlEnter = true
         myState.conversationFontSize = DEFAULT_FONT_SIZE
+        applyAttentionDefault()
+    }
+
+    private fun applyAttentionDefault() {
+        if (myState.attentionOnAgentEndDefaultRevision >= 1) return
+        myState.attentionOnAgentEnd = true
+        myState.attentionOnAgentEndDefaultRevision = 1
     }
 
     fun addChangeListener(listener: ChangeListener) {

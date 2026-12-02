@@ -23,19 +23,19 @@
 - **IDEA ↔ pi 实时桥接** —— 一条 loopback TCP 通道（每实例独立 token）让面板与终端实时同步：
   - 每个会话的 working ● / idle 徽标
   - 当前模型显示
-  - `/new`、`/fork`、`/resume` 触发换绑 —— 旧会话归档为独立 closed 条目，仍可恢复
+  - `/new`、`/fork`、`/resume` 触发换绑 —— 换下的会话归档为独立 closed 条目，仍可恢复
   - 面板中重命名会话（禁止重名）
 - **一键启动** —— 工具栏按钮在 Terminal 工具窗中打开专属 Pi 标签页，按配置的模型 / thinking 级别 / 额外参数运行 `pi`。
 - **发送到 Pi** —— 编辑器选中代码，右键 → *Send to Pi*，文件引用（`@path/file.go#L10-25`）直达 Pi 输入框。
 - **每条消息可 Fork / Rewind** —— 用户消息卡片自带两个动作，语义刻意不同：**Fork** 复制出新会话，保留到该消息（含该轮完整回复）为止，其后历史全部丢弃、输入框留空；**Rewind** 不换会话，把活跃分支退到该消息**之前**（pi `/tree` 语义——该消息及之后的对话退出模型上下文，消息文本回到输入框待改）。
 - **长历史可导航** —— 超过约 480 字的消息默认折叠为 4 行，带「展开」链接（超长消息展开封顶 200 行）；滚动条右侧一条细轨道按消息索引**等分**打点（一条巨长的消息不会把其余消息挤成几像素），点一下落到该消息头部；`Alt+↑` / `Alt+↓` 逐条上/下跳。
-- **历史就是 Pi 的分支** —— 卡片直接渲染自 Pi 当前原生活跃分支，保留原始 entry id 与分支顺序，不再按本地发送文本匹配；Pi 记录下该条目才出卡片，输入栏上方还有一个不抢眼的 `user/assistant+tool` 计数。
-- **滚动位置不再被打断** —— agent 状态变化不再把历史列表拽回底部；只有发送、或本来就在底部时才跟随末尾。
+- **历史就是 Pi 的分支** —— 卡片直接渲染自 Pi 当前原生活跃分支，保留原始 entry id 与分支顺序。Pi 记录下该条目才出卡片，输入栏上方还有一个不抢眼的 `user/assistant+tool` 计数。
+- **滚动位置保持不动** —— agent 状态变化不改历史滚动位置。只有发送、或本来就在底部时才跟随末尾。
 - **Pi 写完立刻同步** —— 一收到 write/edit 工具结果就刷新对应文件，不用等 IDEA 大约 10 秒的磁盘轮询。也可选再打开该文件。
-- **完成提醒（默认关闭，需在设置中分别开启）**
-  - 正常完成或出错结束播放系统提示音，前后台均生效
-  - 该项目窗口不在前台时请求任务栏 / Dock 提醒（同一 IDE 的另一个项目在前台也算不在前台），表现与持续时间遵守平台设置
-  - 主动中止保持静默；不再弹完成气泡或自动切焦点。两个新选项默认关闭，旧气泡设置退出使用。
+- **完成提醒**
+  - 该项目窗口不在前台时请求任务栏 / Dock 提醒（同一 IDE 的另一个项目在前台也算不在前台）。默认开启。表现与持续时间遵守平台设置。
+  - 正常完成或出错结束可播放系统提示音，前后台均生效。需在设置里单独开启。
+  - 主动中止保持静默。没有完成气泡，也不会自动切焦点。
 - **打开 Pi 改过的文件（可选）** —— 需单独开启；刷新本身始终发生。
 - **诊断** —— 设置页展示桥接 extension 状态与服务端口。
 
@@ -50,9 +50,9 @@ Terminal 标签页 ── ~/.pi/agent/extensions/pi-launcher-bridge.ts（懒安�
 ```
 
 - 托管 extension（VERSION **12**）仍运行在同一个交互式 TUI 进程里；v2 认证长连接传输请求、结果和完整原生活跃分支快照，不使用 RPC mode 或另起 pi 进程。
-- Rewind / Fork 不锁定精确 pi 版本：probe 通过且原生 session 格式为 **v3+** 即开放，能力经 capability 声明；真正不兼容时以明确错误返回，不再因 pi 小版本升级而整体禁用。
+- Rewind / Fork 在 probe 通过且原生 session 格式为 **v3+** 时开放（pi 1.5 到 1.7 仍是这个格式），能力经 capability 声明。不兼容时返回明确错误。
 - 修改请求先落盘、只发送一次。断联和超时保留面板原状，只查询原 requestId；重连不重放修改。未决操作确认结束且可对账时，顶部才显示 **Sync current session** 图标。
-- 所有桥接通信统一使用 v2 认证连接：working/model 来自快照，文件变更和任务完成使用显式事件。旧 extension 需升级并重启终端，不再接受 v1。完成提醒尽力投递，重连不补响；提示音和任务栏行为遵守系统及 IDE 设置。开发契约见[通信协议](docs/bridge-protocol.md)。
+- 所有桥接通信使用 v2 认证连接：working/model 来自快照，文件变更和任务完成使用显式事件。完成提醒尽力投递，重连不补响；提示音和任务栏行为遵守系统及 IDE 设置。开发契约见[通信协议](docs/bridge-protocol.md)。
 
 ## 使用方式
 
@@ -74,7 +74,7 @@ Pi 标签页是**真实终端里跑着完整的 pi TUI** —— 所有斜杠命�
 - 典型组合：
   - 先 Send 几条文件引用，自己补完问题再回车
   - `/fork` 一个进行中的会话去探索分支，原会话仍留在面板
-  - 忙完一段 `/new` —— 旧会话归档在面板里，之后还能恢复
+  - 忙完一段 `/new` —— 换下的会话留在面板里，之后还能恢复
 
 面板里每条用户消息卡片还带一个 **Fork** 按钮（分支图标）：新建会话 `<原会话>-fork`，
 保留**到该消息（含其回复）为止**的历史、其后全部丢弃，输入框留空，从这个点在新会话里
@@ -89,7 +89,7 @@ Fork 会拒绝忙碌会话、不在当前原生分支上的缓存消息、带 la
 
 **Rewind** 按钮（撤销图标，位于 Fork 左侧）经双向 bridge 在同一 session 内导航。
 面板保留原状，收到 pi 确认结果并核验完整分支快照后才更新；选中的用户消息及后续对话
-退出活跃分支，树上的 entry 仍保留在 jsonl。控制命令不再粘贴到 Terminal 编辑器。
+退出活跃分支，树上的 entry 仍保留在 jsonl。Rewind 不向 Terminal 编辑器写入命令。
 
 pi 忙碌、首条消息无 parent，或 parent 是另一条 user/custom message 时，会在执行前拒绝，
 避免多退或改变 TUI 编辑器。等待期间编辑 IDEA 草稿不会被覆盖，回退文本会保存在
@@ -99,12 +99,12 @@ pi 忙碌、首条消息无 parent，或 parent 是另一条 user/custom message
 输入框左下角的 Workspace 使用无边框小图标。未知期间可以查看、复制和编辑草稿，
 同一会话的冲突修改会被锁住。
 
-历史卡片直接来自 pi 当前原生分支，保留原生 session/entry id 和分支顺序；右下角常驻 Rewind、Fork、Copy。插件不再用本地发送文本匹配历史。发送后，只有 pi 实际记录了 user entry 才显示卡片；`/model` 不产生卡片，skill/模板显示 pi 保存的展开文本。
+历史卡片直接来自 pi 当前原生分支，保留原生 session/entry id 和分支顺序；右下角常驻 Rewind、Fork、Copy。发送后，只有 pi 实际记录了 user entry 才显示卡片；`/model` 不产生卡片，skill/模板显示 pi 保存的展开文本。
 
-第一份有效快照整体替换旧本地卡片，旧隐藏记录不再过滤历史，因此当前分支中以前隐藏的消息也会重新显示；草稿保留。未连接时保存的消息仅作离线缓存，Rewind/Fork 需要有效在线快照。session 解析和分支遍历由 pi 公开 SessionManager API 完成，经现有 bridge 提供给面板。
+已连接时，面板显示这条原生分支，草稿保留。未连接时保存的消息仅作离线缓存，Rewind/Fork 需要有效在线快照。session 解析和分支遍历由 pi 公开 SessionManager API 完成，经现有 bridge 提供给面板。
 
 验证入口：`node --test tests/bridge-extension.test.mjs`、Gradle `test`，以及显式运行的
-`PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py`（真实 pi 1.5.x PTY smoke，覆盖 rewind 与 fork 的运行时替换）。
+`PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py`（真实 pi PTY smoke，session 格式 v3，覆盖 rewind 与 fork 的运行时替换）。
 CI 手动触发可勾选 `tui_smoke`；extension 单测与 Gradle 单测在每次构建自动运行。
 安装按资源全文比较更新，新 Terminal 或 pi `/reload` 后加载。
 
@@ -118,8 +118,8 @@ CI 手动触发可勾选 `tui_smoke`；extension 单测与 Gradle 单测在每�
 |---|---|
 | 模型 / thinking 级别 / 额外参数 | 启动时传给 `pi` CLI |
 | 输入框字体 | 只影响输入区。默认沿用会话字体。带「汉」的字体含汉字 |
-| 播放系统提示音 | 正常完成/出错结束时播放，前后台均生效（默认关）；主动中止静默，音量与音色遵守系统设置。 |
-| 任务栏 / Dock 提醒 | 该项目窗口不在前台时请求系统提醒，即使同一 IDE 的另一个项目窗口在前台也生效（默认关）；表现与持续时间遵守系统及 IDE 设置。 |
+| 播放系统提示音 | 正常完成/出错结束时播放，前后台均生效。默认关。主动中止静默，音量与音色遵守系统设置。 |
+| 任务栏 / Dock 提醒 | 该项目窗口不在前台时请求系统提醒，即使同一 IDE 的另一个项目窗口在前台也生效。默认开。表现与持续时间遵守系统及 IDE 设置。 |
 | 打开 Pi 修改的文件 | 写入后再打开该文件（默认关）。VFS 刷新始终会发生。 |
 | 桥接诊断 | 只读：extension 状态 + 服务端口 |
 
@@ -139,7 +139,7 @@ CI 手动触发可勾选 `tui_smoke`；extension 单测与 Gradle 单测在每�
 ```bash
 node --test tests/bridge-extension.test.mjs   # 打包资源和故障契约
 ./gradlew test         # JVM 协议/投影/提交契约
-PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py  # 显式执行真实 pi 1.5.x PTY smoke
+PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py  # 显式执行真实 pi PTY smoke（session 格式 v3）
 ./gradlew build        # 验证
 ./gradlew runIde       # 沙箱 IDE
 ./gradlew buildPlugin  # 可分发 zip

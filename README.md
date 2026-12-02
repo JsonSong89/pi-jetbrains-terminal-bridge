@@ -23,19 +23,19 @@ It is **not** a vibe-coding cockpit. It is for people who want more control over
 - **Live IDEA ↔ pi bridge** — a loopback TCP channel with a per-instance token keeps the panel in sync with the terminal in real time:
   - working ● / idle badges per conversation
   - current model display
-  - session rebind on `/new`, `/fork`, `/resume` — the old session is archived as a separate closed entry, still resumable
+  - session rebind on `/new`, `/fork`, `/resume` — the session you left is archived as a separate closed entry and can be resumed
   - rename a conversation in the panel (duplicates forbidden)
 - **One-click launch** — the toolbar button opens a dedicated Pi tab in the Terminal tool window and runs `pi` with your configured model / thinking level / extra args.
 - **Send to Pi** — select code in the editor, right-click → *Send to Pi*, and a file reference (`@path/file.go#L10-25`) lands in Pi's input.
 - **Fork / Rewind on every message** — each user-message card carries both actions, with deliberately different semantics: **fork** creates a new conversation that keeps history **up to and including** that message and its full reply (everything after is dropped, input left empty); **rewind** keeps the same session and moves the branch back to **before** that message (pi's `/tree` semantics — the message and later turns drop out of the model context, text back in the input for editing).
 - **Navigate long histories** — messages longer than ~480 chars collapse to four lines with an *Expand* link, and a thin rail next to the scroll bar puts one tick per message, spaced evenly by message index (a single huge message can't squeeze the rest out of reach). Click a tick to land on that message's header; `Alt+Up` / `Alt+Down` walk message by message.
-- **History mirrors Pi's branch** — cards are rendered from Pi's current native active branch with original entry ids and order, not by matching locally sent text; a card appears once Pi records the entry, and a quiet `user/assistant+tool` count sits above the input.
-- **Scroll stays where you left it** — the history list no longer jumps to the bottom on agent state changes; it only follows the tail when you send, or when you were already near the bottom.
+- **History mirrors Pi's branch** — cards are rendered from Pi's current native active branch with original entry ids and order. A card appears once Pi records the entry, and a quiet `user/assistant+tool` count sits above the input.
+- **Scroll stays where you left it** — agent state changes leave the history scroll position alone. The list follows the tail only when you send, or when you were already near the bottom.
 - **Stay in sync with Pi's writes** — as soon as Pi finishes a write/edit tool, the IDE refreshes that file so you don't wait on the ~10s VFS poll. Optionally also open the file in the editor.
-- **Completion alerts (opt-in)**
-  - system sound on normal completion or error, in the foreground and background
-  - taskbar / Dock attention when that conversation's project window is not focused (another project window in the IDE counts too); appearance and duration follow the platform
-  - manual aborts stay silent; no completion balloon or automatic focus change. Both new options default to off; the old balloon setting is retired.
+- **Completion alerts**
+  - taskbar / Dock attention when that conversation's project window is not focused (another project window in the IDE counts too). On by default. Appearance and duration follow the platform.
+  - system sound on normal completion or error, in the foreground and background. Off unless enabled in Settings.
+  - manual aborts stay silent. There is no completion balloon and no automatic focus change.
 - **Open edited files (opt-in)** — file refresh itself is always on.
 - **Diagnostics** — Settings shows the bridge extension state and server port.
 
@@ -50,9 +50,9 @@ Terminal tab  ──  ~/.pi/agent/extensions/pi-launcher-bridge.ts (lazy-install
 ```
 
 - The managed extension (VERSION **12**) runs in the same interactive TUI process. A v2 authenticated connection carries requests, results and full native active-branch snapshots; it never starts a second pi process or uses RPC mode.
-- Rewind and Fork require a verified TUI command probe and session format **v3+**; there is no exact pi version lock. Capabilities are advertised only after the probe succeeds, and real incompatibilities surface as explicit operation errors instead of disabling the whole plugin on a minor pi update.
+- Rewind and Fork require a verified TUI command probe and session format **v3+** (pi 1.5 through 1.7 keep this format). Capabilities are advertised only after the probe succeeds. An incompatible API returns an explicit operation error.
 - Modification requests are saved and sent once. Disconnects and timeouts preserve the panel and query the original request id; reconnect never replays a modification. The toolbar offers **Sync current session** only when an unresolved operation has ended and can be reconciled.
-- All bridge traffic uses the authenticated v2 connection: working/model observations come from snapshots, and file changes/completion alerts use explicit events. Older extensions must be upgraded and their terminals restarted; v1 is no longer accepted. Completion events are best effort and are not replayed after reconnect. System sound and attention respect OS/IDE settings. See the [protocol](docs/bridge-protocol.md) for developer contracts.
+- All bridge traffic uses the authenticated v2 connection: working/model observations come from snapshots, and file changes/completion alerts use explicit events. Completion events are best effort and are not replayed after reconnect. System sound and attention respect OS/IDE settings. See the [protocol](docs/bridge-protocol.md) for developer contracts.
 
 ## Usage
 
@@ -77,7 +77,7 @@ command works exactly as on the command line:
 - Typical combos:
   - `Send to Pi` a couple of file references, finish the sentence yourself, hit Enter
   - `/fork` an ongoing conversation to explore a branch while the original stays in the panel
-  - `/new` after wrapping up — the previous session is archived in the panel, still resumable later
+  - `/new` after wrapping up — the session you left stays in the panel and can be resumed later
 
 Each user-message card in the panel also carries a **Fork** button (branch icon,
 next to Rewind and Copy): it creates a new conversation `<original>-fork`
@@ -118,9 +118,9 @@ it never repeats the operation. **Restore text** is also a conditional toolbar
 icon. Hover over an icon to see its action. The lower-left workspace-files action
 uses a compact icon button.
 
-History cards come directly from Pi's current native branch, with original session/entry ids and branch order. Rewind, Fork and Copy sit at the card's lower right. The panel no longer matches locally sent text to session messages. A send appears in history only after Pi records a user entry; `/model` creates no card, while skills/templates show their recorded expanded text.
+History cards come directly from Pi's current native branch, with original session/entry ids and branch order. Rewind, Fork and Copy sit at the card's lower right. A send appears in history only after Pi records a user entry; `/model` creates no card, while skills/templates show their recorded expanded text.
 
-The first valid snapshot replaces old local cards and ignores obsolete hidden records, so previously hidden messages on the current branch become visible again. Drafts are preserved. Before connection, saved messages are an offline cache; Rewind/Fork require a verified online snapshot. Session parsing and branch traversal stay in Pi's public SessionManager API, exposed through the existing bridge.
+While connected, the panel shows that native branch. Drafts stay. Before connection, saved messages are an offline cache; Rewind/Fork require a verified online snapshot. Session parsing and branch traversal stay in Pi's public SessionManager API, exposed through the existing bridge.
 
 Validation entry points: `node --test tests/bridge-extension.test.mjs`, Gradle
 `test`, and the opt-in real TUI smoke
@@ -143,8 +143,8 @@ power — combine them freely.
 |---|---|
 | Model / thinking level / extra args | Passed to the `pi` CLI at launch |
 | Input font | Prompt only. Default keeps the conversation font. Families marked 汉 include Chinese glyphs |
-| Play a system sound | Sound on normal completion or error in foreground/background (opt-in); manual aborts stay silent. System volume and sound settings apply. |
-| Request taskbar / Dock attention | Attention when that project's window is not focused, even if another project window in the same IDE is (opt-in); appearance and duration follow OS/IDE settings. |
+| Play a system sound | Sound on normal completion or error in foreground/background. Off unless enabled. Manual aborts stay silent. System volume and sound settings apply. |
+| Request taskbar / Dock attention | Attention when that project's window is not focused, even if another project window in the same IDE is. On by default. Appearance and duration follow OS/IDE settings. |
 | Open files modified by Pi | Also open the file in the editor after a write (opt-in). VFS refresh is always on. |
 | Bridge diagnostics | Read-only: extension state + server port |
 
@@ -164,7 +164,7 @@ Defaults — rebindable in **Settings → Keymap → "Pi Terminal Bridge"**:
 ```bash
 node --test tests/bridge-extension.test.mjs   # packaged extension and fault contracts
 ./gradlew test         # JVM protocol/projection/commit contracts
-PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py  # opt-in real pi 1.5.x PTY smoke
+PI_BINARY=/path/to/pi python3 tests/bridge-tui-smoke.py  # opt-in real pi PTY smoke (session format v3)
 ./gradlew build        # verify
 ./gradlew runIde       # sandbox IDE
 ./gradlew buildPlugin  # distributable zip
