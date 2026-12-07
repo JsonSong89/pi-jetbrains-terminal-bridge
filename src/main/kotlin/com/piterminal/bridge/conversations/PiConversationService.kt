@@ -7,6 +7,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
@@ -506,7 +507,8 @@ class PiConversationService(private val project: Project) {
                         documents.reloadFromDisk(doc)
                     }
                     if (openAfter) {
-                        FileEditorManager.getInstance(project).openFile(vf, false)
+                        FileEditorManager.getInstance(project)
+                            .openEditor(OpenFileDescriptor(project, vf), false)
                     }
                 }
             } catch (e: Exception) {

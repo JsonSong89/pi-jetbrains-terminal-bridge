@@ -10,6 +10,8 @@ import com.piterminal.bridge.conversations.PiConversationService
 
 class PiConversationToolWindowFactory : ToolWindowFactory, DumbAware {
 
+    override suspend fun isApplicableAsync(project: Project): Boolean = true
+
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val panel = PiConversationPanel(project)
         val content = ContentFactory.getInstance().createContent(panel, "", false)
