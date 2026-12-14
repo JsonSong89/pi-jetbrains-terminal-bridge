@@ -149,7 +149,7 @@ ForkWorkflow 已使用通用交接：只捕获 ticket 配置和原生核验证�
 - Windows 注入 PowerShell `$env:` 或 POSIX `env`，cmd.exe 跳过并警告；推荐 pwsh 7。
 - session 冲突 Extra arguments 在启动时清洗；插件版本与 tag 只在发布流程中改。
 - rename 禁止重名；删除会话不删除 jsonl。
-- 普通草稿仍走 bracketed paste + 80ms 后 Enter；Rewind / Fork 控制操作均走 bridge。
+- 普通草稿仍走 bracketed paste + 80ms 后 Enter；Rewind / Fork 控制操作均走 bridge。终端标签创建早于 pi 可输入，启动或重连期间的发送先排队，等该 tab 的 v2 hello 到达后再粘贴；进程退出或超时未连上时文本回到输入框。
 - tool_result 上报 edit/write/patch/apply 的路径，后台刷新 VFS，可选在 EDT 打开文件；agent 完成通知默认关闭。
 - 面板历史的折叠、滚动锚点、消息轨道和快捷键保持。
 

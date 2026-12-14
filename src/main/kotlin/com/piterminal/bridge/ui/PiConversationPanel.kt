@@ -373,6 +373,7 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
             when {
                 active == null -> PiPanelStyle.applyStatus(statusLabel, "No active conversation", PiStatusTone.CLOSED)
                 operationStatus != null -> PiPanelStyle.applyStatus(statusLabel, operationStatus, PiStatusTone.ATTENTION)
+                conversations.hasDeferredSend(active.id) -> PiPanelStyle.applyStatus(statusLabel, "Starting Pi…", PiStatusTone.RUNNING)
                 working -> PiPanelStyle.applyStatus(statusLabel, "Agent working$modelSuffix", PiStatusTone.WORKING)
                 alive -> PiPanelStyle.applyStatus(statusLabel, "Terminal running$modelSuffix", PiStatusTone.RUNNING)
                 else -> PiPanelStyle.applyStatus(statusLabel, "Terminal closed", PiStatusTone.CLOSED)
