@@ -103,6 +103,9 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
     private val copyWorkspaceButton = PiPanelStyle.iconButton(AllIcons.General.OpenDisk, "Append open workspace files to input") {
         appendOpenWorkspaceFiles()
     }
+    private val modelPicker = PiModelPicker()
+    private val thinkingCombo = ComboBox<String>()
+    private var thinkingComboOptions: List<String> = emptyList()
     private val timeFormat = SimpleDateFormat("HH:mm")
     private companion object {
         const val COMBO_DELETE_HIT_PX = 28
@@ -111,6 +114,37 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
         const val LONG_TEXT_CHARS = 20_000
         const val LONG_TEXT_ROWS = 200
         const val RAIL_TOOLTIP_CHARS = 30
+    }
+
+
+    private class SettingComboRenderer<T> : javax.swing.ListCellRenderer<T> {
+        private val label = JLabel()
+
+        override fun getListCellRendererComponent(
+            list: JList<out T>?, value: T?, index: Int, isSelected: Boolean, cellHasFocus: Boolean
+        ): Component {
+            label.font = JBUI.Fonts.smallFont()
+            label.border = JBUI.Borders.empty(1, 4)
+            label.isOpaque = isSelected
+            if (isSelected && list != null) {
+                label.background = list.selectionBackground
+                label.foreground = list.selectionForeground
+            } else {
+                label.background = list?.background
+                label.foreground = list?.foreground ?: label.foreground
+            }
+            when (value) {
+                is String -> {
+                    label.text = value
+                    label.toolTipText = value
+                }
+                else -> {
+                    label.text = ""
+                    label.toolTipText = null
+                }
+            }
+            return label
+        }
     }
 
     /** Cache key that decides whether the history cards have to be rebuilt. */
@@ -298,11 +332,21 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
 
         sendButton.addActionListener { sendDraft() }
 
-        val inputFooter = JPanel(BorderLayout()).apply {
+        configureSettingCombo(thinkingCombo)
+        thinkingCombo.addActionListener { onThinkingSelected() }
+        modelPicker.onChoose = { choice -> onModelSelected(choice) }
+
+        val footerActions = PiPanelStyle.row(FlowLayout.RIGHT, copyInputButton, sendButton)
+        val inputFooter = JPanel(PiInputFooterLayout(
+            copyWorkspaceButton, modelPicker, thinkingCombo, branchCountLabel, footerActions
+        )).apply {
             isOpaque = false
             border = PiPanelStyle.inputFooterBorder
-            add(PiPanelStyle.row(FlowLayout.LEFT, copyWorkspaceButton, branchCountLabel), BorderLayout.WEST)
-            add(PiPanelStyle.row(FlowLayout.RIGHT, copyInputButton, sendButton), BorderLayout.EAST)
+            add(copyWorkspaceButton)
+            add(modelPicker)
+            add(thinkingCombo)
+            add(branchCountLabel)
+            add(footerActions)
         }
         val inputScroll = JBScrollPane(inputArea)
         PiPanelStyle.styleInputEditor(inputArea, inputScroll)
@@ -367,15 +411,13 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
 
             val alive = active != null && conversations.isTerminalAlive(active.id)
             val working = active != null && conversations.isAgentWorking(active.id)
-            val currentModel = active?.let { conversations.currentModel(it.id) }
-            val modelSuffix = currentModel?.let { " · $it" }.orEmpty()
             val operationStatus = active?.let { conversations.operationStatus(it.id) }
             when {
                 active == null -> PiPanelStyle.applyStatus(statusLabel, "No active conversation", PiStatusTone.CLOSED)
                 operationStatus != null -> PiPanelStyle.applyStatus(statusLabel, operationStatus, PiStatusTone.ATTENTION)
                 conversations.hasDeferredSend(active.id) -> PiPanelStyle.applyStatus(statusLabel, "Starting Pi…", PiStatusTone.RUNNING)
-                working -> PiPanelStyle.applyStatus(statusLabel, "Agent working$modelSuffix", PiStatusTone.WORKING)
-                alive -> PiPanelStyle.applyStatus(statusLabel, "Terminal running$modelSuffix", PiStatusTone.RUNNING)
+                working -> PiPanelStyle.applyStatus(statusLabel, "Agent working", PiStatusTone.WORKING)
+                alive -> PiPanelStyle.applyStatus(statusLabel, "Terminal running", PiStatusTone.RUNNING)
                 else -> PiPanelStyle.applyStatus(statusLabel, "Terminal closed", PiStatusTone.CLOSED)
             }
             val hasActive = active != null
@@ -394,6 +436,7 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
             copyInputButton.isEnabled = hasActive
             copyWorkspaceButton.isEnabled = hasActive
             inputArea.isEnabled = hasActive
+            refreshSettingCombos(active)
             applyConversationFont()
         } finally {
             syncing = false
@@ -403,6 +446,104 @@ class PiConversationPanel(private val project: Project) : SimpleToolWindowPanel(
                 if (!disposed && combo.itemCount > 0) combo.showPopup()
             }
         }
+    }
+
+    private fun <T> configureSettingCombo(combo: ComboBox<T>) {
+        combo.font = JBUI.Fonts.smallFont()
+        combo.border = JBUI.Borders.empty(0, 2)
+        combo.isOpaque = false
+        combo.maximumRowCount = 24
+        combo.renderer = SettingComboRenderer<T>()
+        combo.preferredSize = Dimension(JBUI.scale(72), JBUI.scale(22))
+        combo.minimumSize = Dimension(JBUI.scale(48), JBUI.scale(22))
+    }
+
+    private fun fitSettingCombo(combo: ComboBox<*>, text: String, minWidth: Int, maxWidth: Int) {
+        val metrics = combo.getFontMetrics(combo.font)
+        val width = (metrics.stringWidth(text) + JBUI.scale(48))
+            .coerceIn(JBUI.scale(minWidth), JBUI.scale(maxWidth))
+        if (combo.preferredSize.width != width) {
+            combo.preferredSize = Dimension(width, JBUI.scale(22))
+            combo.revalidate()
+        }
+    }
+
+    private fun fitModelPicker(text: String) {
+        val metrics = modelPicker.getFontMetrics(modelPicker.font)
+        val width = (metrics.stringWidth(text) + JBUI.scale(36))
+            .coerceIn(JBUI.scale(60), JBUI.scale(118))
+        if (modelPicker.preferredSize.width != width) {
+            modelPicker.preferredSize = Dimension(width, JBUI.scale(22))
+            modelPicker.revalidate()
+        }
+    }
+
+    private fun refreshSettingCombos(active: PiConversation?) {
+        val snapshot = active?.let { conversations.currentSnapshot(it.id) }
+        val available = snapshot != null && active != null && conversations.canChangeSessionSettings(active.id)
+        val locked = active != null && conversations.hasPendingOperation(active.id)
+        val enabled = available && !locked
+
+        val currentModel = snapshot?.model.orEmpty()
+        val models = mutableListOf<PiModelChoice>()
+        snapshot?.models()?.forEach { models.add(PiModelChoice(it.provider, it.id, it.name)) }
+        if (currentModel.isNotBlank() && models.none { it.reference == currentModel }) {
+            val slash = currentModel.indexOf('/')
+            models.add(0, if (slash > 0) {
+                PiModelChoice(currentModel.substring(0, slash), currentModel.substring(slash + 1), currentModel)
+            } else PiModelChoice("", currentModel, currentModel))
+        }
+        val selectedModel = models.firstOrNull { it.reference == currentModel }
+        modelPicker.setChoices(models)
+        modelPicker.setSelectedChoice(selectedModel)
+        fitModelPicker(selectedModel?.display.orEmpty())
+        modelPicker.isEnabled = enabled && models.isNotEmpty()
+        modelPicker.toolTipText = when {
+            active == null -> "No active conversation"
+            snapshot == null -> "Waiting for the Pi session snapshot"
+            !available -> "Update Pi Terminal Bridge and restart the Pi terminal to change the model"
+            locked -> "An operation is pending; wait for its result before changing the model"
+            else -> "Current model · ${currentModel.ifBlank { "none" }} — click to search models"
+        }
+
+        val currentLevel = snapshot?.thinkingLevel.orEmpty()
+        val levels = (snapshot?.thinkingLevels ?: emptyList()).toMutableList()
+        if (currentLevel.isNotBlank() && currentLevel !in levels) levels.add(0, currentLevel)
+        if (thinkingComboOptions != levels) {
+            thinkingComboOptions = levels
+            thinkingCombo.removeAllItems()
+            levels.forEach { thinkingCombo.addItem(it) }
+        }
+        if (currentLevel.isNotBlank() && thinkingCombo.selectedItem != currentLevel) thinkingCombo.selectedItem = currentLevel
+        else if (currentLevel.isBlank() && thinkingCombo.selectedItem != null) thinkingCombo.selectedItem = null
+        fitSettingCombo(thinkingCombo, currentLevel, 68, 112)
+        thinkingCombo.isEnabled = enabled && levels.size > 1
+        thinkingCombo.toolTipText = when {
+            active == null -> "No active conversation"
+            snapshot == null -> "Waiting for the Pi session snapshot"
+            !available -> "Update Pi Terminal Bridge and restart the Pi terminal to change the thinking level"
+            locked -> "An operation is pending; wait for its result before changing the thinking level"
+            levels.size <= 1 -> "The current model does not support thinking levels"
+            else -> "Thinking level · ${currentLevel.ifBlank { "none" }}"
+        }
+    }
+
+    private fun onModelSelected(choice: PiModelChoice) {
+        val active = conversations.active() ?: return
+        val snapshot = conversations.currentSnapshot(active.id) ?: return
+        if (choice.reference == snapshot.model) return
+        conversations.setConversationModel(active.id, choice.provider, choice.id)
+        SwingUtilities.invokeLater { if (!disposed) refreshUi(ChangeKind.STATE) }
+    }
+
+    private fun onThinkingSelected() {
+        if (syncing) return
+        val active = conversations.active() ?: return
+        val level = thinkingCombo.selectedItem as? String ?: return
+        val snapshot = conversations.currentSnapshot(active.id) ?: return
+        if (level == snapshot.thinkingLevel) return
+        conversations.setConversationThinkingLevel(active.id, level)
+        SwingUtilities.invokeLater { if (!disposed) refreshUi(ChangeKind.STATE) }
     }
 
     private fun applyConversationFont() {

@@ -174,6 +174,22 @@ class PiConversationService(private val project: Project) {
         return snapshot.counts()
     }
 
+    /** Current usable snapshot for UI reading; never used to infer operation outcomes. */
+    fun currentSnapshot(id: String): SessionSnapshot? =
+        bridge.snapshot(id)?.takeIf { it.usable && it.sessionId == get(id)?.piSessionId }
+
+    fun canChangeSessionSettings(id: String): Boolean {
+        val connection = PiBridgeServer.getInstance(project).connection(id) ?: return false
+        return connection.supports(ConversationOperations.MODEL_METHOD) &&
+            connection.supports(ConversationOperations.THINKING_METHOD)
+    }
+
+    fun setConversationModel(id: String, provider: String, modelId: String): Boolean =
+        operations.setModel(id, provider, modelId)
+
+    fun setConversationThinkingLevel(id: String, level: String): Boolean =
+        operations.setThinkingLevel(id, level)
+
     fun createConversation(): PiConversation {
         val n = store().nextTitleSeq()
         val title = "Pi-$n-${LocalDateTime.now().format(TITLE_TIME_FORMAT)}"
@@ -187,7 +203,7 @@ class PiConversationService(private val project: Project) {
             activeId = conversation.id
         }
         persist()
-        terminal().launch(conversation.id, conversation.tabName, conversation.piSessionId, conversation.title)
+        terminal().launch(conversation.id, conversation.tabName, conversation.piSessionId, conversation.title, freshSession = true)
         PiStatusWidget.update(project)
         notifyListeners(ChangeEvent(ChangeKind.STRUCTURE, conversation.id))
         return conversation

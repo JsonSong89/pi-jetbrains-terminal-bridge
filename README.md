@@ -22,10 +22,10 @@ It is **not** a vibe-coding cockpit. It is for people who want more control over
 - **Persistent conversations** — Pi sessions survive IDE restarts; conversations are listed in the Pi panel and relaunch with `pi --session <id>` on click. Terminals are not auto-revived on startup; you decide when to resume.
 - **Live IDEA ↔ pi bridge** — a loopback TCP channel with a per-instance token keeps the panel in sync with the terminal in real time:
   - working ● / idle badges per conversation
-  - current model display
+  - live model and thinking level controls in the prompt footer — the model field opens a wider fuzzy-searchable dropdown, while the field itself stays compact; thinking names are always shown in full; both switch the active Pi session through public APIs; values follow confirmed snapshots
   - session rebind on `/new`, `/fork`, `/resume` — the session you left is archived as a separate closed entry and can be resumed
   - rename a conversation in the panel (duplicates forbidden)
-- **One-click launch** — the toolbar button opens a dedicated Pi tab in the Terminal tool window and runs `pi` with your configured model / thinking level / extra args.
+- **One-click launch** — the toolbar button opens a dedicated Pi tab in the Terminal tool window and runs `pi` with your configured model / thinking level / extra args for brand-new sessions; resumed sessions and fork copies restore the selection recorded in their branch.
 - **Send to Pi** — select code in the editor, right-click → *Send to Pi*, and a file reference (`@path/file.go#L10-25`) lands in Pi's input.
 - **Fork / Rewind on every message** — each user-message card carries both actions, with deliberately different semantics: **fork** creates a new conversation that keeps history **up to and including** that message and its full reply (everything after is dropped, input left empty); **rewind** keeps the same session and moves the branch back to **before** that message (pi's `/tree` semantics — the message and later turns drop out of the model context, text back in the input for editing).
 - **Navigate long histories** — messages longer than ~480 chars collapse to four lines with an *Expand* link, and a thin rail next to the scroll bar puts one tick per message, spaced evenly by message index (a single huge message can't squeeze the rest out of reach). Click a tick to land on that message's header; `Alt+Up` / `Alt+Down` walk message by message.
@@ -49,7 +49,8 @@ IDEA (PiBridgeServer, loopback TCP + token)
 Terminal tab  ──  ~/.pi/agent/extensions/pi-launcher-bridge.ts (lazy-installed, content-compared)
 ```
 
-- The managed extension (VERSION **12**) runs in the same interactive TUI process. A v2 authenticated connection carries requests, results and full native active-branch snapshots; it never starts a second pi process or uses RPC mode.
+- The managed extension (VERSION **16**) runs in the same interactive TUI process. A v2 authenticated connection carries requests, results and full native active-branch snapshots; it never starts a second pi process or uses RPC mode.
+- Model and thinking level switch live through `session.setModel/1` and `session.setThinkingLevel/1`. Switching is also allowed while Pi is busy (matching the TUI); entries are recorded on the native branch and restored on resume. A model switch preserves the current thinking level when the target model supports it, and only resets when unsupported. Unsupported thinking levels and unavailable/unauthenticated models are rejected before execution, and the UI skips selecting the current value.
 - Rewind and Fork require a verified TUI command probe and session format **v3+** (pi 1.5 through 1.7 keep this format). Capabilities are advertised only after the probe succeeds. An incompatible API returns an explicit operation error.
 - Modification requests are saved and sent once. Disconnects and timeouts preserve the panel and query the original request id; reconnect never replays a modification. The toolbar offers **Sync current session** only when an unresolved operation has ended and can be reconciled.
 - All bridge traffic uses the authenticated v2 connection: working/model observations come from snapshots, and file changes/completion alerts use explicit events. Completion events are best effort and are not replayed after reconnect. System sound and attention respect OS/IDE settings. See the [protocol](docs/bridge-protocol.md) for developer contracts.
@@ -141,7 +142,7 @@ power — combine them freely.
 
 | Setting | Description |
 |---|---|
-| Model / thinking level / extra args | Passed to the `pi` CLI at launch |
+| Model / thinking level / extra args | `--model` and `--thinking` apply to brand-new sessions only; resumed sessions and fork copies keep their recorded branch selection. Live switching uses the prompt footer dropdowns |
 | Input font | Prompt only. Default keeps the conversation font. Families marked 汉 include Chinese glyphs |
 | Play a system sound | Sound on normal completion or error in foreground/background. Off unless enabled. Manual aborts stay silent. System volume and sound settings apply. |
 | Request taskbar / Dock attention | Attention when that project's window is not focused, even if another project window in the same IDE is. On by default. Appearance and duration follow OS/IDE settings. |

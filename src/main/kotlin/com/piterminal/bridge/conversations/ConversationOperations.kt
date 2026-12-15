@@ -35,6 +35,33 @@ class ConversationOperations(private val project: Project, private val service: 
         return id.id.isNotEmpty()
     }
 
+    fun setModel(tab: String, provider: String, id: String): Boolean = changeSessionSetting(
+        tab, MODEL_METHOD, JsonObject().apply { addProperty("provider", provider); addProperty("id", id) })
+
+    fun setThinkingLevel(tab: String, level: String): Boolean = changeSessionSetting(
+        tab, THINKING_METHOD, JsonObject().apply { addProperty("level", level) })
+
+    private fun changeSessionSetting(tab: String, method: String, params: JsonObject): Boolean {
+        val c = service.get(tab) ?: return false
+        val snapshot = bridge.snapshot(tab)
+        if (bridge.locked(tab)) {
+            return warn("A prior operation is unresolved. Wait for its result before changing model or thinking level.")
+        }
+        if (PiBridgeServer.getInstance(project).connection(tab)?.supports(method) != true || snapshot?.usable != true) {
+            return warn("Changing model or thinking level needs a ready bridge. Restart the Pi terminal after updating the extension.")
+        }
+        if (snapshot.sessionId != c.piSessionId) {
+            return warn("Wait for the Pi session snapshot to finish synchronizing before changing model or thinking level.")
+        }
+        val business = JsonObject().apply {
+            addProperty("kind", SESSION_KIND); addProperty("method", method); addProperty("sessionId", c.piSessionId)
+        }
+        bridge.submit(tab, method, params, snapshot, business)
+            ?: return warn("The operation channel is unavailable or another operation is unresolved.")
+        service.operationChanged(tab)
+        return true
+    }
+
     /** Replace the display cache with native user entries; never infer entry identities. */
     fun project(c: PiConversation, snapshot: SessionSnapshot): Boolean = ConversationProjection.apply(c, snapshot)
 
@@ -84,8 +111,13 @@ class ConversationOperations(private val project: Project, private val service: 
             warn(BridgeProtocol.string(response.getAsJsonObject("error"), "message") ?: "Operation could not be confirmed; the panel was preserved.")
             return
         }
-        if (BridgeProtocol.string(record.getAsJsonObject("request"), "method") == ForkWorkflow.METHOD) {
+        val method = BridgeProtocol.string(record.getAsJsonObject("request"), "method")
+        if (method == ForkWorkflow.METHOD) {
             finishFork(c, id, record, response)
+            return
+        }
+        if (method == MODEL_METHOD || method == THINKING_METHOD) {
+            finishSessionSetting(c, id, record, response)
             return
         }
         val context = response.getAsJsonObject("context")
@@ -114,6 +146,30 @@ class ConversationOperations(private val project: Project, private val service: 
         c.appliedOperations.add(id)
         service.saveOperationView(tab, draft = true)
         bridge.commit(id, "applied", checkpoint(c))
+    }
+
+    private fun finishSessionSetting(c: PiConversation, id: String, record: JsonObject, response: JsonObject) {
+        val request = record.getAsJsonObject("request")
+        val params = request.getAsJsonObject("params")
+        val data = response.getAsJsonObject("data")
+        val method = BridgeProtocol.string(request, "method")
+        val after = response.getAsJsonObject("context")?.getAsJsonObject("afterSnapshot")?.let(::SessionSnapshot)
+        val matches = when (method) {
+            MODEL_METHOD -> data?.get("provider") == params.get("provider") && data?.get("id") == params.get("id") &&
+                after?.model == "${BridgeProtocol.string(params, "provider")}/${BridgeProtocol.string(params, "id")}"
+            else -> data?.get("level") == params.get("level") && after?.thinkingLevel == BridgeProtocol.string(params, "level")
+        }
+        val confirmed = BridgeProtocol.string(response, "status") == "succeeded" &&
+            BridgeProtocol.string(response, "effect") in setOf("applied", "none") && matches &&
+            after != null && after.usable && after.sessionId == c.piSessionId
+        if (!confirmed) {
+            bridge.commit(id, "conflict")
+            warn("Pi reported a session setting result, but it could not be confirmed; no local state was changed.")
+            return
+        }
+        // Model and thinking changes are adopted only through native snapshots;
+        // they never touch history, draft, or recovery text.
+        bridge.commit(id, "applied")
     }
 
     private fun finishFork(c: PiConversation, id: String, record: JsonObject, response: JsonObject) {
@@ -167,8 +223,10 @@ class ConversationOperations(private val project: Project, private val service: 
         val c = service.get(tab) ?: return false
         val originalIds = records.mapNotNull { BridgeProtocol.string(it, "id") }.toSet()
         val ids = BridgeProtocol.gson.toJsonTree(originalIds).asJsonArray
+        val sessionSetting = records.all { BridgeProtocol.string(it.getAsJsonObject("business"), "kind") == SESSION_KIND }
         val business = JsonObject().apply {
             add("originalIds", ids)
+            if (sessionSetting) addProperty("kind", SESSION_KIND)
             addProperty("text", records.firstNotNullOfOrNull { BridgeProtocol.string(it.getAsJsonObject("business"), "text") })
             addProperty("viewRevision", c.viewRevision)
             addProperty("sessionId", c.piSessionId)
@@ -194,6 +252,19 @@ class ConversationOperations(private val project: Project, private val service: 
             return
         }
         val originalIds = business.getAsJsonArray("originalIds").map { it.asString }
+        val sessionSetting = BridgeProtocol.string(business, "kind") == SESSION_KIND
+        if (sessionSetting) {
+            if (after.sessionId != c.piSessionId) {
+                bridge.commit(id, "conflict")
+                warn("The reconciliation response belonged to another session. The panel was preserved.")
+                return
+            }
+            c.appliedOperations.addAll(originalIds); c.appliedOperations.add(id)
+            service.saveOperationView(c.id)
+            bridge.commit(id, "applied")
+            originalIds.forEach { bridge.commit(it, "reconciled") }
+            return
+        }
         if (business.get("forkReplacement")?.asBoolean == true) service.adoptForkSession(c, after.sessionId)
         else service.onBridgeSessionChanged(c.id, after.sessionId, "v2")
         project(c, after)
@@ -219,4 +290,10 @@ class ConversationOperations(private val project: Project, private val service: 
         service.saveOperationView(c.id)
     }
     private fun warn(text: String): Boolean { PiBridgeUi.notify(project, text, NotificationType.WARNING); return false }
+
+    companion object {
+        const val MODEL_METHOD = "session.setModel"
+        const val THINKING_METHOD = "session.setThinkingLevel"
+        private const val SESSION_KIND = "session"
+    }
 }
