@@ -1,8 +1,8 @@
 # Pi ↔ IDEA 桥接实现与开发约定（0.4.1 开发基线）
 
-> 0.4.0 已发布；0.4.1 修正 pi 小版本升级导致能力被整体禁用的问题（不再锁定精确版本号），并已用真实 pi 1.5.2 跑通 Node 契约与 TUI Rewind/Fork smoke；IDE 端验收与 CI 编译尚待执行。
-> 插件版本 0.4.1；托管 extension VERSION=12。正式 wire 契约见 [bridge-protocol.md](../bridge-protocol.md)，实施决策见 [双向操作通道与回退确认](../plans/2026-11-04-2114——双向操作通道与回退确认.md)。
-> 公共通道、Rewind、ForkWorkflow 及全部事件统一使用 v2；旧 v1 短连接已移除。完成提醒改为独立的系统声音与后台应用图标提醒；见[实施方案](../plans/2026-11-10-1726——任务完成提醒与纯v2协议迁移.md)。
+> 0.4.1 已发布；本基线追加输入框模型 / thinking 实时切换（`session.setModel/1`、`session.setThinkingLevel/1`）。
+> 插件版本 0.4.2；托管 extension VERSION=16。正式 wire 契约见 [bridge-protocol.md](../bridge-protocol.md)，实施决策见 [双向操作通道与回退确认](../plans/2026-11-04-2114——双向操作通道与回退确认.md)。
+> 公共通道、Rewind、ForkWorkflow 及全部事件统一使用 v2；旧 v1 短连接已移除。完成提醒改为独立的系统声音与窗口级应用图标提醒（按会话所属项目窗口判断，而非整个 IDE 是否在前台）；见[实施方案](../plans/2026-11-10-1726——任务完成提醒与纯v2协议迁移.md)。
 
 ## 1. 产品结构
 
@@ -31,7 +31,7 @@ PiConversationPanel
 | `BridgeConnection` | 认证连接绑定、后台读写、心跳、发送预算、断联 |
 | `BridgeOperations` / `OperationHandle` | 本地 preparation reservation、请求关联、耐久收件、原 ID 查询、稳定 tab 锁、只读结果订阅 |
 | `OperationStore` | 本地请求与业务 checkpoint 原子写入、容量保护 |
-| `ConversationOperations` | rewind 意图、业务提交、草稿保护、显式对账 |
+| `ConversationOperations` | rewind 意图、会话设置（模型/thinking）提交、业务提交、草稿保护、显式对账 |
 | `ForkWorkflow` / `ForkPolicy` | 独立 Terminal 准备、原生 turn / 副本身份核验、结果提交策略 |
 | `ConversationProjection` / `ConversationCommitPolicy` | 无 IDE 依赖的原生历史投影和提交前置条件 |
 | extension `Transport` | JSONL 长连接、重连与背压，无请求重放队列 |
@@ -45,7 +45,7 @@ extension 仍是单文件资源 `src/main/resources/bridge/pi-launcher-bridge.ts
 
 启动注入 `PI_LAUNCHER_PORT/TOKEN/TAB_KEY`，新增 `PI_LAUNCHER_JOURNAL_DIR`。缺少前三个变量的 pi 不注册命令或启动后台资源。缺少日志目录时不能开放修改能力。
 
-extension 在 `session_start` 之后派发唯一内部命令完成 probe，再发 v2 hello。能力门控不绑定精确 pi 版本号：probe 通过且 session 格式为 v3+ 即声明 rewind/fork，`piVersion` 仅用于诊断；实际 API 不兼容时以 UNSUPPORTED / POSTCONDITION_FAILED 显式失败。内部保留前缀有 input 拦截，过期的 `/bridge-rewind` 也被消费并提示，不进入模型。
+extension 在 `session_start` 之后派发唯一内部命令完成 probe，再发 v2 hello。能力门控不绑定精确 pi 版本号：probe 通过且 session 格式为 v3+ 即声明 rewind/fork，`piVersion` 仅用于诊断；实际 API 不兼容时以 UNSUPPORTED / POSTCONDITION_FAILED 显式失败。`session.setModel` / `session.setThinkingLevel` 另需可写日志及公开 `pi.setModel`/`pi.setThinkingLevel`、`ctx.modelRegistry`/`ctx.thinkingLevel` 可用。内部保留前缀有 input 拦截，过期的 `/bridge-rewind` 也被消费并提示，不进入模型。
 
 - hello/welcome 认证后身份固定在连接上。
 - 握手 5s；心跳 5s；15s 无响应断开；重连退避 0.5–10s 并带抖动。
@@ -58,11 +58,13 @@ extension 在 `session_start` 之后派发唯一内部命令完成 probe，再�
 
 完成提醒使用 `agent_start` 分配 runId、`agent_settled` 发送的 `agent.finished`，按认证 tab/runtime/runId 去重；不从快照 idle 或 Fork/Rewind 的终态推断。默认关闭的声音与图标开关互相独立；正常完成/错误结束提醒、主动中止静默，不再弹完成 balloon。事件不耐久、不重放、不进入操作日志和业务提交。
 
+图标提醒按**该会话所属项目窗口**判断，而不是整个 IDE 进程的活跃状态：同一 IDE 打开多个项目窗口时，只有项目窗口本身（或其对话框链）拥有键盘焦点才算前台，另一个项目在前台不会吞掉本项目窗口的提醒。IDE 应用不在前台时用 `AppIcon.requestAttention(project, true)`；应用在前台但本项目窗口不在前台时，Windows 反射调用 `Win7TaskBar.attention`、X11 反射调用 `X11UiUtil.requestAttention` 闪烁该窗口；macOS 只有应用级 Dock 提醒，应用已活跃时不再额外闪烁。全部在 EDT 调用，不抢焦点、不修改 registry。
+
 ## 4. 快照和本地卡片
 
-`SessionSnapshot` 包含公开 session header/file/id、完整活跃分支的原生 entries、leaf、idle/model/pending 状态、采集时间及 source。分支校验只要求 `user`/`assistant`/`toolResult` 角色带 `content`；其他角色（如 `!cmd` 写入的 `bashExecution`、`custom`、`branchSummary`、`compactionSummary`）没有 `content`，只校验 `role`。采集前后对拍；snapshotId 覆盖 runtimeId、事件代数和完整原生内容，不只是 leaf。adapter 只缓存最多 16 个观察凭据。
+`SessionSnapshot` 包含公开 session header/file/id、完整活跃分支的原生 entries、leaf、idle/model/pending 状态、当前 `thinkingLevel` / `thinkingLevels`、模型目录白名单 `models`（仅 `provider/id/name`，snapshotId 与 sameState 不包含它）、采集时间及 source。分支校验只要求 `user`/`assistant`/`toolResult` 角色带 `content`；其他角色（如 `!cmd` 写入的 `bashExecution`、`custom`、`branchSummary`、`compactionSummary`）没有 `content`，只校验 `role`。采集前后对拍；snapshotId 覆盖 runtimeId、事件代数和完整原生内容，不只是 leaf。adapter 只缓存最多 16 个观察凭据。
 
-完整稳定快照才可驱动历史更新；首连、重连、树变化、消息结束（合并）、模型变化、操作终态与主动查询都可同步。心跳不携带历史。
+完整稳定快照才可驱动历史更新；首连、重连、树变化、消息结束（合并）、模型/thinking 选择变化、操作终态与主动查询都可同步。心跳不携带历史；模型目录在会话启动 / `/reload` 时刷新。
 
 历史卡片必须由 pi 的完整、稳定的当前活跃分支快照直接生成，每张卡携带原生 `(sessionId, entryId)`；禁止按文本、时间戳、顺序或 slash 命令展开结果推断身份。extension 使用公开 `ctx.sessionManager.getBranch()/getSessionId()/getSessionFile()/getLeafId()`，经现有 `session.snapshot/1` 和快照事件提供数据；IDEA 不实现 jsonl 会话树解析，也不新增 WS 服务。保留分支顺序，不按时间戳重排；重复文本仍是不同 entry。
 
@@ -147,9 +149,24 @@ ForkWorkflow 已使用通用交接：只捕获 ticket 配置和原生核验证�
 - Windows 注入 PowerShell `$env:` 或 POSIX `env`，cmd.exe 跳过并警告；推荐 pwsh 7。
 - session 冲突 Extra arguments 在启动时清洗；插件版本与 tag 只在发布流程中改。
 - rename 禁止重名；删除会话不删除 jsonl。
-- 普通草稿仍走 bracketed paste + 80ms 后 Enter；Rewind / Fork 控制操作均走 bridge。
+- `--model` / `--thinking` 只在 `createConversation` 启动全新会话时注入（且未命中已有 session 文件）；resume、恢复与 fork 副本不注入，交给 pi 从原生分支恢复。
+- 输入框左下角提供两个无边框小字号控件（模型、thinking 等级）：模型显示宽度随当前文本收缩，点击打开更宽的下拉面板，顶部输入框对 `name provider/id` 做模糊匹配（方向键/回车/Esc/单击选择）；面板本身不变宽。thinking 下拉只列当前模型支持的完整等级名称，不出现 Default 等替身项，宽度按完整文字预留；新会话若未配置插件级 thinking 则不注入 `--thinking`，由 pi 按配置/模型决定实际生效值，面板显示该生效值。控件只在 v2 快照可用、capability 完备且未决锁不存在时可操作；值只跟随已确认快照，同值跳过，不做乐观更新。状态栏不再重复显示 ` · provider/id`。模型切换会按 pi 原生规则联动 thinking，并在目标模型支持时保留当前 thinking 等级（不支持时才采用 pi 重置/夹紧结果），允许 busy；不支持的等级、无鉴权或不在目录的模型执行前拒绝。成功只由快照驱动提交，不触碰草稿、历史或恢复文本；对账按 `kind=session` 处理，不清空 `recoveryText`、不重绑会话、不写 checkpoint。
+- 普通草稿仍走 bracketed paste + 80ms 后 Enter；Rewind / Fork 控制操作均走 bridge。终端标签创建早于 pi 可输入，启动或重连期间的发送先排队，等该 tab 的 v2 hello 到达后再粘贴；进程退出或超时未连上时文本回到输入框。
 - tool_result 上报 edit/write/patch/apply 的路径，后台刷新 VFS，可选在 EDT 打开文件；agent 完成通知默认关闭。
 - 面板历史的折叠、滚动锚点、消息轨道和快捷键保持。
+
+### 输入框字体度量
+
+面板输入是 `JBTextArea`（`PiConversationPanel`），不是 IDEA Editor。中文光标相对汉字略偏，发生在同一套默认 `FontRenderContext` 内：主字体不含汉字，fallback 的 advance 与 `FontMetrics` 取整不完全一致。英文在这套度量下是对齐的。
+
+不要为对齐中文而重写 `getFontMetrics` 打开 `FRACTIONALMETRICS_ON`，也不要在 `paint` 里改 `Graphics` 的 fractional hint。JDK 21 上两边不是一条路径：
+
+- 光标由 `GlyphPainter1.modelToView` 使用 `JComponent.getFontMetrics`。
+- 字形由 `SwingUtilities2.drawStringImpl` 绘制。组件已有 `GraphicsConfiguration` 时走 `getFRCProperty()`，fractional metrics **固定**为 `VALUE_FRACTIONALMETRICS_DEFAULT`，不读取 `paint()` 设在 `Graphics` 上的 hint。
+
+只改测量一侧后，光标按分数 advance、字形仍按默认 hint，英文也会逐字错位。这次尝试已从 `dev` 撤掉（原提交 `7f37c78`）。
+
+输入区可以单独换一套物理字体（设置项 `inputFontFamily`，空字符串为默认）。默认仍是 `conversationFont()`，历史区不变。选中的家族用 `new Font(family, PLAIN, size)`，不经过 `StyleContext.getFont`，避免再包一层 fallback。下拉只列本机可用家族，并略过 Dialog / Monospaced 这类逻辑字体；`canDisplay('汉')` 的项标「汉」。
 
 ## 10. 验证入口与未决项
 

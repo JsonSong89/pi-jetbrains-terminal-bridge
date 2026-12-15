@@ -7,6 +7,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
@@ -22,9 +23,11 @@ import com.piterminal.bridge.settings.PiSettings
 import java.nio.file.Paths
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.ArrayDeque
 import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.swing.Timer
 
 /**
  * Project-level conversation map. One conversation <-> one Pi terminal.
@@ -59,7 +62,10 @@ class PiConversationService(private val project: Project) {
     fun onBridgeOperation(record: JsonObject) {
         if (!forks.receive(record)) operations.receive(record)
     }
-    fun onBridgeOperationState(tabKey: String) = operationChanged(tabKey)
+    fun onBridgeOperationState(tabKey: String) {
+        scheduleDeferredSend(tabKey)
+        operationChanged(tabKey)
+    }
     internal fun operationChanged(id: String) = notifyListeners(ChangeEvent(ChangeKind.STATE, id))
     internal fun saveOperationView(id: String, draft: Boolean = false) {
         persist()
@@ -107,6 +113,9 @@ class PiConversationService(private val project: Project) {
     private val boundTabs = mutableSetOf<String>()
     /** Latest model per conversation id, read from the v2 snapshot. */
     private val models = mutableMapOf<String, String>()
+    /** Panel sends held until this tab's v2 connection can accept editor input. */
+    private val deferredSends = HashMap<String, DeferredSend>()
+    private val deliveringSends = HashSet<String>()
 
     init {
         loadFromStore()
@@ -117,6 +126,10 @@ class PiConversationService(private val project: Project) {
                 forks.stopPreparing(conversationId)
                 synchronized(workingIds) { workingIds.remove(conversationId) }
                 synchronized(models) { models.remove(conversationId) }
+                abandonDeferredSend(
+                    conversationId,
+                    "Pi stopped before the message could be sent. It is back in the input."
+                )
                 notifyListeners(ChangeEvent(ChangeKind.STRUCTURE, conversationId))
                 PiStatusWidget.update(project)
             }
@@ -161,6 +174,22 @@ class PiConversationService(private val project: Project) {
         return snapshot.counts()
     }
 
+    /** Current usable snapshot for UI reading; never used to infer operation outcomes. */
+    fun currentSnapshot(id: String): SessionSnapshot? =
+        bridge.snapshot(id)?.takeIf { it.usable && it.sessionId == get(id)?.piSessionId }
+
+    fun canChangeSessionSettings(id: String): Boolean {
+        val connection = PiBridgeServer.getInstance(project).connection(id) ?: return false
+        return connection.supports(ConversationOperations.MODEL_METHOD) &&
+            connection.supports(ConversationOperations.THINKING_METHOD)
+    }
+
+    fun setConversationModel(id: String, provider: String, modelId: String): Boolean =
+        operations.setModel(id, provider, modelId)
+
+    fun setConversationThinkingLevel(id: String, level: String): Boolean =
+        operations.setThinkingLevel(id, level)
+
     fun createConversation(): PiConversation {
         val n = store().nextTitleSeq()
         val title = "Pi-$n-${LocalDateTime.now().format(TITLE_TIME_FORMAT)}"
@@ -174,7 +203,7 @@ class PiConversationService(private val project: Project) {
             activeId = conversation.id
         }
         persist()
-        terminal().launch(conversation.id, conversation.tabName, conversation.piSessionId, conversation.title)
+        terminal().launch(conversation.id, conversation.tabName, conversation.piSessionId, conversation.title, freshSession = true)
         PiStatusWidget.update(project)
         notifyListeners(ChangeEvent(ChangeKind.STRUCTURE, conversation.id))
         return conversation
@@ -303,16 +332,29 @@ class PiConversationService(private val project: Project) {
         val text = conversation.draft.trim()
         if (text.isEmpty()) return false
 
-        if (!terminal().isAlive(conversation.id)) {
-            terminal().launch(conversation.id, conversation.tabName, conversation.piSessionId, conversation.title)
-            showNotification(
-                "Pi terminal was restarted for ${conversation.title}. Send again after Pi is ready.",
-                NotificationType.WARNING
-            )
-            notifyListeners(ChangeEvent(ChangeKind.STRUCTURE, conversation.id))
-            return false
+        // The terminal tab is marked alive as soon as the shell widget exists,
+        // which is before `pi` can accept editor input. Paste only after the
+        // v2 hello; until then keep the text and send it when the bridge connects.
+        if (bridgeReady(conversation.id) && !hasDeferredSend(conversation.id) && !isDelivering(conversation.id)) {
+            return deliverNow(conversation, text)
         }
+        holdUntilReady(conversation, text)
+        return true
+    }
 
+    fun isTerminalAlive(id: String): Boolean = terminal().isAlive(id)
+
+    /** A send is waiting for the v2 hello. The shell tab existing is not enough. */
+    fun hasDeferredSend(id: String): Boolean = synchronized(deferredSends) {
+        deferredSends[id]?.texts?.isNotEmpty() == true
+    }
+
+    private fun bridgeReady(id: String): Boolean =
+        terminal().isAlive(id) && PiBridgeServer.getInstance(project).connection(id)?.alive == true
+
+    private fun isDelivering(id: String): Boolean = synchronized(deliveringSends) { id in deliveringSends }
+
+    private fun deliverNow(conversation: PiConversation, text: String): Boolean {
         terminal().sendText(conversation.id, text)
         // Sending to the TUI is not evidence of a native user entry. History is
         // updated only by session snapshots (commands may create no user entry).
@@ -324,7 +366,121 @@ class PiConversationService(private val project: Project) {
         return true
     }
 
-    fun isTerminalAlive(id: String): Boolean = terminal().isAlive(id)
+    private fun holdUntilReady(conversation: PiConversation, text: String) {
+        val id = conversation.id
+        synchronized(deferredSends) {
+            val pending = deferredSends.getOrPut(id) { DeferredSend() }
+            pending.texts.addLast(text)
+            if (pending.giveUp == null) {
+                pending.giveUp = Timer(DEFERRED_SEND_TIMEOUT_MS) {
+                    abandonDeferredSend(
+                        id,
+                        "Pi did not finish starting. The message is back in the input."
+                    )
+                }.apply {
+                    isRepeats = false
+                    start()
+                }
+            }
+        }
+        conversation.draft = ""
+        conversation.draftRevision++
+        persist()
+        if (!terminal().isAlive(id)) {
+            terminal().launch(id, conversation.tabName, conversation.piSessionId, conversation.title)
+        }
+        notifyListeners(ChangeEvent(ChangeKind.STRUCTURE, id))
+        scheduleDeferredSend(id)
+    }
+
+    private fun scheduleDeferredSend(id: String) {
+        if (!bridgeReady(id)) return
+        synchronized(deferredSends) {
+            val pending = deferredSends[id] ?: return
+            if (pending.flush != null || pending.texts.isEmpty()) return
+            val timer = Timer(DEFERRED_SEND_SETTLE_MS) {
+                synchronized(deferredSends) { deferredSends[id]?.flush = null }
+                flushDeferredSend(id)
+            }
+            timer.isRepeats = false
+            pending.flush = timer
+            timer.start()
+        }
+    }
+
+    private fun flushDeferredSend(id: String) {
+        if (!bridgeReady(id)) return
+        val texts = synchronized(deferredSends) {
+            val pending = deferredSends[id] ?: return
+            if (pending.texts.isEmpty()) return
+            val copy = pending.texts.toList()
+            pending.texts.clear()
+            pending.giveUp?.stop()
+            pending.giveUp = null
+            pending.flush?.stop()
+            pending.flush = null
+            deferredSends.remove(id)
+            copy
+        }
+        deliverSequence(id, texts, 0)
+    }
+
+    private fun deliverSequence(id: String, texts: List<String>, index: Int) {
+        if (index >= texts.size) {
+            synchronized(deliveringSends) { deliveringSends.remove(id) }
+            scheduleDeferredSend(id)
+            return
+        }
+        if (!bridgeReady(id)) {
+            synchronized(deliveringSends) { deliveringSends.remove(id) }
+            restoreDeferred(
+                id,
+                texts.drop(index),
+                "Pi stopped before the message could be sent. It is back in the input."
+            )
+            return
+        }
+        synchronized(deliveringSends) { deliveringSends.add(id) }
+        terminal().sendText(id, texts[index])
+        if (index == 0) terminal().selectTab(id, requestFocus = false)
+        if (index + 1 >= texts.size) {
+            synchronized(deliveringSends) { deliveringSends.remove(id) }
+            notifyListeners(ChangeEvent(ChangeKind.SENT, id))
+            scheduleDeferredSend(id)
+            return
+        }
+        Timer(DEFERRED_SEND_GAP_MS) { deliverSequence(id, texts, index + 1) }.apply {
+            isRepeats = false
+            start()
+        }
+    }
+
+    private fun abandonDeferredSend(id: String, message: String) {
+        val texts = synchronized(deferredSends) {
+            val pending = deferredSends.remove(id) ?: return
+            pending.flush?.stop()
+            pending.giveUp?.stop()
+            pending.texts.toList()
+        }
+        restoreDeferred(id, texts, message)
+    }
+
+    private fun restoreDeferred(id: String, texts: List<String>, message: String) {
+        if (texts.isEmpty()) return
+        val conversation = get(id) ?: return
+        val held = texts.joinToString("\n\n")
+        conversation.draft = if (conversation.draft.isBlank()) held else mergeDraft(held, conversation.draft, true)
+        conversation.draftRevision++
+        persist()
+        showNotification(message, NotificationType.WARNING)
+        notifyListeners(ChangeEvent(ChangeKind.DRAFT_APPENDED, id))
+    }
+
+    private class DeferredSend {
+        val texts = ArrayDeque<String>()
+        var giveUp: Timer? = null
+        var flush: Timer? = null
+    }
 
     fun focusTerminal(id: String) {
         val conversation = get(id) ?: return
@@ -506,7 +662,8 @@ class PiConversationService(private val project: Project) {
                         documents.reloadFromDisk(doc)
                     }
                     if (openAfter) {
-                        FileEditorManager.getInstance(project).openFile(vf, false)
+                        FileEditorManager.getInstance(project)
+                            .openEditor(OpenFileDescriptor(project, vf), false)
                     }
                 }
             } catch (e: Exception) {
@@ -620,6 +777,11 @@ class PiConversationService(private val project: Project) {
         const val WORKSPACE_START = "<workspace-open-files>"
         const val WORKSPACE_END = "</workspace-open-files>"
         private val TITLE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+        /** Let the TUI editor settle after hello before the first paste. */
+        private const val DEFERRED_SEND_SETTLE_MS = 400
+        /** Bracketed paste submits on its own 80ms Enter; keep a gap before the next paste. */
+        private const val DEFERRED_SEND_GAP_MS = 300
+        private const val DEFERRED_SEND_TIMEOUT_MS = 60_000
         private val WORKSPACE_BLOCK_REGEX = Regex(
             """$WORKSPACE_START[\s\S]*?$WORKSPACE_END"""
         )

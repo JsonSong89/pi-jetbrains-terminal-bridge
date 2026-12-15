@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 // Run the packaged artifact. Only the host-provided version import and build placeholder change.
 const source = readFileSync(new URL('../src/main/resources/bridge/pi-launcher-bridge.ts', import.meta.url), 'utf8')
   .replace('import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";', 'const PI_VERSION = "__PI_VERSION__";')
-  .replace('@EXTENSION_VERSION@', '12').replace('export default function (pi)', 'function install(pi)');
+  .replace('@EXTENSION_VERSION@', '16').replace('export default function (pi)', 'function install(pi)');
 const plain = v => JSON.parse(JSON.stringify(v));
 const message = (id, parentId, role, content) => ({ id, parentId, type: 'message', message: { role, content, timestamp: 1 } });
 const branch = [message('u1', null, 'user', 'one'), message('a1', 'u1', 'assistant', 'reply'),
@@ -34,7 +34,22 @@ async function harness(t, entries = branch, options = {}) {
   const api = module({ PI_LAUNCHER_JOURNAL_DIR: path.join(directory, 'installed'), ...options.env }, net, undefined, options.piVersion);
   const commands = new Map(), handlers = new Map(), sent = [], calls = [];
   let active = structuredClone(entries), sessionId = 'session-1', editor = options.editor ?? 'unsent TUI draft 🐈', busy = false, modelPrompts = 0;
-  const ctx = { mode: 'tui', model: { provider: 'test', id: 'model' },
+  let seq = 0;
+  const defaultModel = () => ({ provider: 'test', id: 'model', name: 'Test Model', reasoning: true,
+    thinkingLevelMap: { minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' } });
+  const modelList = options.models ?? [
+    defaultModel(),
+    { provider: 'test', id: 'other', name: 'Other Model', reasoning: true, thinkingLevelMap: { xhigh: null, max: 'max' } },
+    { provider: 'test', id: 'plain', name: 'Plain Model', reasoning: false },
+  ];
+  const auth = new Set(options.authorized ?? modelList.map(m => `${m.provider}/${m.id}`));
+  const modelRegistry = {
+    getAvailable: () => modelList.slice(),
+    find: (provider, id) => modelList.find(m => m.provider === provider && m.id === id),
+    hasConfiguredAuth: model => auth.has(`${model.provider}/${model.id}`),
+  };
+  const ctx = { mode: 'tui', model: defaultModel(), thinkingLevel: options.thinkingLevel ?? 'medium',
+    modelRegistry, scopedModels: options.scopedModels ?? [],
     sessionManager: { getSessionId: () => sessionId, getHeader: () => ({ version: 3, id: sessionId }),
       getSessionFile: () => '/custom/session.jsonl', getLeafId: () => active.at(-1)?.id ?? null, getBranch: () => structuredClone(active) },
     isIdle: () => !busy, hasPendingMessages: () => false, ui: { getEditorText: () => editor },
@@ -52,10 +67,31 @@ async function harness(t, entries = branch, options = {}) {
   let commandContext = ctx;
   const pi = { registerCommand: (name, command) => commands.set(name, command),
     on(name, handler) { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(handler); },
+    async setModel(next) {
+      if (!modelRegistry.hasConfiguredAuth(next)) return false;
+      const previousLevel = ctx.thinkingLevel;
+      ctx.model = next;
+      const level = options.modelSwitchLevel
+        ? (next.reasoning ? options.modelSwitchLevel : 'off')
+        : (next.reasoning ? (previousLevel === 'off' ? 'medium' : previousLevel) : 'off');
+      active.push({ id: `native-${++seq}`, parentId: active.at(-1)?.id ?? null, type: 'model_change',
+        provider: next.provider, modelId: next.id, timestamp: 1 });
+      if (level !== previousLevel) {
+        ctx.thinkingLevel = level;
+        active.push({ id: `native-${++seq}`, parentId: active.at(-1)?.id ?? null, type: 'thinking_level_change',
+          thinkingLevel: level, timestamp: 1 });
+      }
+      return true;
+    },
+    setThinkingLevel(level) {
+      ctx.thinkingLevel = level;
+      active.push({ id: `native-${++seq}`, parentId: active.at(-1)?.id ?? null, type: 'thinking_level_change',
+        thinkingLevel: level, timestamp: 1 });
+    },
     sendUserMessage(text, options) {
       const [name, id] = text.slice(1).split(' ');
       if (options.expandPromptTemplates && commands.has(name)) {
-        void commands.get(name).handler(id, { ...commandContext });
+        void commands.get(name).handler(id, commandContext);
       } else {
         if (!(handlers.get('input') ?? []).some(h => h({ text })?.action === 'handled')) modelPrompts++;
       }
@@ -81,6 +117,7 @@ async function harness(t, entries = branch, options = {}) {
     throw new Error('No terminal result for ' + id);
   };
   return { api, adapter, journal, runtime, ctx, sent, calls, request, waitResult, commands, pi, directory, cleanup,
+    modelRegistry, modelList, auth,
     emit: async (name, event = {}) => { for (const handler of handlers.get(name) ?? []) await handler(event, commandContext); },
     current: () => structuredClone(active), editor: () => editor, modelPrompts: () => modelPrompts,
     setEditor: value => { editor = value; },
@@ -236,6 +273,116 @@ test('dispatch deadline is cleared at command entry, never while execution await
   const execution = adapter.dispatch(async () => { await new Promise(resolve => { finish = resolve; }); return 'done'; });
   assert.equal(scheduled.size, 0); // An accepted navigation can now remain running indefinitely.
   finish(); assert.equal(await execution, 'done');
+});
+
+test('session.setModel switches through public API while busy and appends native model_change', async t => {
+  const h = await harness(t);
+  h.setBusy(true);
+  const before = h.adapter.capture(h.ctx), id = crypto.randomUUID();
+  const request = { v: 2, type: 'request', id, method: 'session.setModel', methodVersion: 1,
+    params: { provider: 'test', id: 'other' }, context: { sessionId: before.session.id, observedSnapshotId: before.snapshotId } };
+  await h.runtime.enqueue(request);
+  const result = await h.waitResult(id);
+  assert.equal(result.status, 'succeeded'); assert.equal(result.effect, 'applied');
+  assert.deepEqual(result.data, { provider: 'test', id: 'other' });
+  const after = result.context.afterSnapshot;
+  assert.equal(after.state.model, 'test/other');
+  assert.equal(after.state.thinkingLevel, 'medium');
+  assert.equal(after.branch.entries.length, before.branch.entries.length + 1);
+  const appended = after.branch.entries.at(-1);
+  assert.equal(appended.type, 'model_change');
+  assert.equal(appended.provider, 'test'); assert.equal(appended.modelId, 'other');
+  assert.equal(h.editor(), 'unsent TUI draft 🐈'); assert.equal(h.modelPrompts(), 0);
+});
+
+test('model switch preserves a supported thinking level and resets only when unsupported', async t => {
+  const h = await harness(t, branch, { modelSwitchLevel: 'medium' });
+  const setThinking = async level => {
+    const snap = h.adapter.capture(h.ctx), id = crypto.randomUUID();
+    await h.runtime.enqueue({ v: 2, type: 'request', id, method: 'session.setThinkingLevel', methodVersion: 1,
+      params: { level }, context: { sessionId: snap.session.id, observedSnapshotId: snap.snapshotId } });
+    return h.waitResult(id);
+  };
+  const switchModel = async modelId => {
+    const snap = h.adapter.capture(h.ctx), id = crypto.randomUUID();
+    await h.runtime.enqueue({ v: 2, type: 'request', id, method: 'session.setModel', methodVersion: 1,
+      params: { provider: 'test', id: modelId }, context: { sessionId: snap.session.id, observedSnapshotId: snap.snapshotId } });
+    return h.waitResult(id);
+  };
+  assert.equal((await setThinking('high')).status, 'succeeded');
+  let result = await switchModel('other');
+  assert.equal(result.status, 'succeeded'); assert.equal(result.effect, 'applied');
+  assert.equal(result.context.afterSnapshot.state.model, 'test/other');
+  assert.equal(result.context.afterSnapshot.state.thinkingLevel, 'high');
+  assert.equal(result.context.afterSnapshot.branch.entries.at(-1).thinkingLevel, 'high');
+  // other excludes xhigh: pi's reset result stays instead of the prior choice.
+  assert.equal((await switchModel('model')).status, 'succeeded');
+  assert.equal((await setThinking('xhigh')).status, 'succeeded');
+  result = await switchModel('other');
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.context.afterSnapshot.state.thinkingLevel, 'medium');
+});
+
+test('session settings validate catalog, auth and supported levels before execution', async t => {
+  const h = await harness(t);
+  const snapshot = h.adapter.capture(h.ctx);
+  const request = (id, method, params) => ({ v: 2, type: 'request', id, method, methodVersion: 1, params,
+    context: { sessionId: snapshot.session.id, observedSnapshotId: snapshot.snapshotId } });
+  h.auth.delete('test/other');
+  const noAuth = crypto.randomUUID();
+  await h.runtime.enqueue(request(noAuth, 'session.setModel', { provider: 'test', id: 'other' }));
+  let result = await h.waitResult(noAuth);
+  assert.equal(result.status, 'failed'); assert.equal(result.effect, 'none'); assert.equal(result.error.code, 'INVALID_ARGUMENT');
+  assert.equal(h.current().length, snapshot.branch.entries.length);
+  const missing = crypto.randomUUID();
+  await h.runtime.enqueue(request(missing, 'session.setModel', { provider: 'test', id: 'missing' }));
+  result = await h.waitResult(missing);
+  assert.equal(result.error.code, 'TARGET_NOT_FOUND'); assert.equal(result.effect, 'none');
+  const plain = { provider: 'test', id: 'plain', name: 'Plain Model', reasoning: false };
+  h.ctx.model = plain; h.ctx.thinkingLevel = 'off';
+  const current = h.adapter.capture(h.ctx);
+  const unsupported = crypto.randomUUID();
+  await h.runtime.enqueue({ v: 2, type: 'request', id: unsupported, method: 'session.setThinkingLevel', methodVersion: 1,
+    params: { level: 'high' }, context: { sessionId: current.session.id, observedSnapshotId: current.snapshotId } });
+  result = await h.waitResult(unsupported);
+  assert.equal(result.error.code, 'INVALID_ARGUMENT'); assert.equal(result.effect, 'none');
+  assert.deepEqual([...current.state.thinkingLevels], ['off']);
+});
+
+test('session.setThinkingLevel appends native entry and same value is a no-op', async t => {
+  const h = await harness(t);
+  const before = h.adapter.capture(h.ctx);
+  const request = (id, level) => ({ v: 2, type: 'request', id, method: 'session.setThinkingLevel', methodVersion: 1,
+    params: { level }, context: { sessionId: before.session.id, observedSnapshotId: before.snapshotId } });
+  const id = crypto.randomUUID();
+  await h.runtime.enqueue(request(id, 'high'));
+  const result = await h.waitResult(id);
+  assert.equal(result.status, 'succeeded'); assert.equal(result.effect, 'applied');
+  assert.deepEqual(result.data, { level: 'high' });
+  const after = result.context.afterSnapshot;
+  assert.equal(after.state.thinkingLevel, 'high');
+  const appended = after.branch.entries.at(-1);
+  assert.equal(appended.type, 'thinking_level_change'); assert.equal(appended.thinkingLevel, 'high');
+  const current = h.adapter.capture(h.ctx);
+  const same = crypto.randomUUID();
+  await h.runtime.enqueue({ v: 2, type: 'request', id: same, method: 'session.setThinkingLevel', methodVersion: 1,
+    params: { level: 'high' }, context: { sessionId: current.session.id, observedSnapshotId: current.snapshotId } });
+  const noop = await h.waitResult(same);
+  assert.equal(noop.status, 'succeeded'); assert.equal(noop.effect, 'none');
+  assert.equal(h.current().length, after.branch.entries.length);
+  assert.equal(h.modelPrompts(), 0);
+});
+
+test('session setting postcondition mismatch is unknown and never reported as success', async t => {
+  const h = await harness(t);
+  h.pi.setThinkingLevel = () => {};
+  const before = h.adapter.capture(h.ctx), id = crypto.randomUUID();
+  await h.runtime.enqueue({ v: 2, type: 'request', id, method: 'session.setThinkingLevel', methodVersion: 1,
+    params: { level: 'low' }, context: { sessionId: before.session.id, observedSnapshotId: before.snapshotId } });
+  const result = await h.waitResult(id);
+  assert.equal(result.status, 'failed'); assert.equal(result.effect, 'unknown');
+  assert.equal(result.error.code, 'POSTCONDITION_FAILED');
+  assert.equal(h.current().length, before.branch.entries.length);
 });
 
 test('normal rewind confirms the actual complete branch and preserves editor', async t => {
@@ -508,7 +655,8 @@ test('hello advertises operation capabilities for newer pi patch releases', asyn
   const hello = h.frames.find(f => f.type === 'hello');
   assert.equal(hello.piVersion, '1.5.2');
   assert.deepEqual(Object.keys(hello.capabilities).sort(),
-    ['conversation.forkAtTurn', 'conversation.rewind', 'operation.reconcile', 'session.snapshot']);
+    ['conversation.forkAtTurn', 'conversation.rewind', 'operation.reconcile',
+      'session.setModel', 'session.setThinkingLevel', 'session.snapshot']);
 });
 
 test('installed extension sends one v2 completion per run, preserves files and observes model and working via snapshots', async t => {

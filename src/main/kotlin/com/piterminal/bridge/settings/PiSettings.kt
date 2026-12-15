@@ -30,10 +30,17 @@ class PiSettings : PersistentStateComponent<PiSettings.State> {
         var extraArgs: String = ""
         var shellPath: String = ""
         var conversationFontSize: Int = DEFAULT_FONT_SIZE
+        /** Empty keeps [conversationFont]. Otherwise a physical family for the prompt only. */
+        var inputFontFamily: String = ""
         // Align with Java/XML boolean default (false) so unchecked values persist.
         var sendWithCtrlEnter: Boolean = false
         var soundOnAgentEnd: Boolean = false
         var attentionOnAgentEnd: Boolean = false
+        /**
+         * 0 is the 0.4.1 default (attention off). The first load turns attention on and stores 1,
+         * so a later uncheck still persists: the boolean itself stays default-false for XML.
+         */
+        var attentionOnAgentEndDefaultRevision: Int = 0
         var openModifiedFiles: Boolean = false
     }
 
@@ -48,11 +55,19 @@ class PiSettings : PersistentStateComponent<PiSettings.State> {
 
     override fun loadState(state: State) {
         myState = state
+        applyAttentionDefault()
     }
 
     override fun noStateLoaded() {
         myState.sendWithCtrlEnter = true
         myState.conversationFontSize = DEFAULT_FONT_SIZE
+        applyAttentionDefault()
+    }
+
+    private fun applyAttentionDefault() {
+        if (myState.attentionOnAgentEndDefaultRevision >= 1) return
+        myState.attentionOnAgentEnd = true
+        myState.attentionOnAgentEndDefaultRevision = 1
     }
 
     fun addChangeListener(listener: ChangeListener) {
@@ -73,6 +88,9 @@ class PiSettings : PersistentStateComponent<PiSettings.State> {
         // Match Editor > Font family; StyleContext adds CJK fallback the editor uses.
         return StyleContext.getDefaultStyleContext().getFont(family, Font.PLAIN, size)
     }
+
+    /** Prompt face. History stays on [conversationFont]. */
+    fun inputFont(): Font = PiInputFonts.resolve(myState.inputFontFamily, conversationFont())
 
     companion object {
         const val DEFAULT_FONT_SIZE = 14

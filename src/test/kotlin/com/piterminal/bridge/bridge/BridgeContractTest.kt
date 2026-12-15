@@ -104,6 +104,35 @@ class BridgeContractTest {
         assertTrue(ConversationCommitPolicy.mayRestoreDraft(2, 2))
     }
 
+    @Test fun `snapshot exposes whitelisted models and current thinking metadata`() {
+        val raw = snapshot("one").raw
+        val state = raw.getAsJsonObject("state")
+        state.addProperty("model", "test/model")
+        state.addProperty("thinkingLevel", "high")
+        state.add("thinkingLevels", BridgeProtocol.gson.toJsonTree(listOf("off", "low", "high")))
+        raw.add("models", BridgeProtocol.gson.toJsonTree(listOf(
+            mapOf("provider" to "test", "id" to "model", "name" to "Test Model", "baseUrl" to "https://secret"),
+            mapOf("provider" to "test", "id" to "other", "name" to "Other Model")
+        )))
+        val s = SessionSnapshot(raw)
+        assertTrue(s.usable)
+        assertEquals("test/model", s.model)
+        assertEquals("high", s.thinkingLevel)
+        assertEquals(listOf("off", "low", "high"), s.thinkingLevels)
+        assertEquals(listOf(
+            SessionSnapshot.ModelOption("test", "model", "Test Model"),
+            SessionSnapshot.ModelOption("test", "other", "Other Model")
+        ), s.models())
+        val changed = SessionSnapshot(raw.deepCopy().apply {
+            getAsJsonObject("state").addProperty("thinkingLevel", "low")
+        })
+        assertFalse(s.sameState(changed))
+        val catalogOnly = SessionSnapshot(raw.deepCopy().apply {
+            add("models", BridgeProtocol.gson.toJsonTree(listOf(mapOf("provider" to "test", "id" to "other"))))
+        })
+        assertTrue(s.sameState(catalogOnly))
+    }
+
     @Test fun `branch counts split user prompts from assistant and tool entries`() {
         val entries = listOf(
             mapOf("id" to "u0", "parentId" to null, "type" to "message", "message" to mapOf("role" to "user", "content" to "one")),
