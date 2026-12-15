@@ -5,9 +5,11 @@ import com.intellij.util.ui.JBUI
 import java.awt.AlphaComposite
 import java.awt.BorderLayout
 import java.awt.Component
+import java.awt.Container
 import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.LayoutManager
 import java.awt.RenderingHints
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -55,6 +57,105 @@ internal class PiIconButton(icon: Icon) : JButton(icon) {
             }
         }
         super.paintComponent(g)
+    }
+}
+
+/** Compact single-line footer: fixed actions on the right, combos shrink/elide before overlapping. */
+internal class PiInputFooterLayout(
+    private val workspace: JComponent,
+    private val model: JComponent,
+    private val thinking: JComponent,
+    private val count: JComponent,
+    private val actions: JComponent
+) : LayoutManager {
+    private val gap = JBUI.scale(4)
+
+    override fun addLayoutComponent(name: String?, comp: Component?) {}
+    override fun removeLayoutComponent(comp: Component?) {}
+
+    private fun countWidth(): Int = if (count.isVisible) count.preferredSize.width else 0
+
+    override fun preferredLayoutSize(parent: Container): Dimension {
+        val insets = parent.insets
+        val height = maxOf(workspace.preferredSize.height, model.preferredSize.height,
+            thinking.preferredSize.height, count.preferredSize.height, actions.preferredSize.height)
+        val width = insets.left + insets.right + workspace.preferredSize.width + model.preferredSize.width +
+            thinking.preferredSize.width + countWidth() + actions.preferredSize.width + gap * 5
+        return Dimension(width, height + insets.top + insets.bottom)
+    }
+
+    override fun minimumLayoutSize(parent: Container): Dimension {
+        val insets = parent.insets
+        val height = maxOf(workspace.preferredSize.height, model.preferredSize.height,
+            thinking.preferredSize.height, actions.preferredSize.height)
+        val width = insets.left + insets.right + workspace.preferredSize.width + JBUI.scale(48) * 2 +
+            actions.preferredSize.width + gap * 4
+        return Dimension(width, height + insets.top + insets.bottom)
+    }
+
+    private fun place(component: Component, x: Int, top: Int, width: Int, height: Int) {
+        val preferred = component.preferredSize
+        val actualHeight = minOf(preferred.height, height).coerceAtLeast(0)
+        component.setBounds(x, top + (height - actualHeight) / 2, width.coerceAtLeast(0), actualHeight)
+    }
+
+    override fun layoutContainer(parent: Container) {
+        if (parent.width <= 0) return
+        val insets = parent.insets
+        val left = insets.left
+        val right = parent.width - insets.right
+        val top = insets.top
+        val height = (parent.height - insets.top - insets.bottom).coerceAtLeast(0)
+
+        val actionPref = actions.preferredSize
+        val actionWidth = minOf(actionPref.width, (right - left).coerceAtLeast(0))
+        val actionX = (right - actionWidth).coerceAtLeast(left)
+        place(actions, actionX, top, actionWidth, height)
+
+        var cursor = left
+        val workspacePref = workspace.preferredSize
+        place(workspace, cursor, top, workspacePref.width, height)
+        cursor += workspacePref.width + gap
+        val limit = (actionX - gap).coerceAtLeast(cursor)
+        val available = (limit - cursor).coerceAtLeast(0)
+
+        val modelPref = model.preferredSize
+        val thinkingPref = thinking.preferredSize
+        val countPref = if (count.isVisible) count.preferredSize else null
+        val countNeeded = if (countPref != null) gap + countPref.width else 0
+        var modelWidth = modelPref.width
+        var thinkingWidth = thinkingPref.width
+        val allPref = modelPref.width + gap + thinkingPref.width + countNeeded
+        val showCount = countPref != null && available >= allPref
+        val usable = (available - if (showCount) countNeeded else 0).coerceAtLeast(0)
+        val wanted = modelPref.width + gap + thinkingPref.width
+        if (usable < wanted) {
+            // Keep the thinking level fully readable: shrink the model field first
+            // (it has a tooltip and opens a searchable popup), then hide/elide it
+            // entirely before touching the thinking label width.
+            val overflow = wanted - usable
+            val modelCut = overflow.coerceAtMost(modelWidth.coerceAtLeast(0))
+            modelWidth -= modelCut
+            val remaining = overflow - modelCut
+            if (remaining > 0) {
+                thinkingWidth = (thinkingWidth - remaining).coerceAtLeast(0)
+            }
+        }
+        if (modelWidth + gap + thinkingWidth > usable) {
+            modelWidth = 0
+            thinkingWidth = (usable - gap).coerceAtLeast(0).coerceAtMost(thinkingPref.width)
+        }
+
+        place(model, cursor, top, modelWidth, height)
+        cursor += modelWidth + gap
+        place(thinking, cursor, top, thinkingWidth, height)
+        cursor += thinkingWidth
+        if (showCount && countPref != null) {
+            cursor += gap
+            place(count, cursor, top, countPref.width, height)
+        } else {
+            count.setBounds(0, 0, 0, 0)
+        }
     }
 }
 

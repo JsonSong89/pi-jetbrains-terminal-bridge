@@ -19,7 +19,7 @@
 extension 主动连接 IDEA 的 loopback TCP server。首帧 hello 携带现有启动环境中的 token/tabKey，声明运行实例及能力；welcome 建立认证连接。
 
 ```json
-{"v":2,"type":"hello","token":"<secret>","tabKey":"<conversation-id>","runtimeId":"<extension-instance-uuid>","piVersion":"<version>","extensionVersion":"<version>","capabilities":{"conversation.rewind":[1],"session.snapshot":[1]},"sessionId":"<pi-session-id>"}
+{"v":2,"type":"hello","token":"<secret>","tabKey":"<conversation-id>","runtimeId":"<extension-instance-uuid>","piVersion":"<version>","extensionVersion":"<version>","capabilities":{"conversation.rewind":[1],"session.snapshot":[1],"session.setModel":[1],"session.setThinkingLevel":[1]},"sessionId":"<pi-session-id>"}
 {"v":2,"type":"welcome","connectionId":"<uuid>","protocolVersion":2}
 ```
 
@@ -123,7 +123,9 @@ session
 branch
   leafId               当前 leaf，可为 null
   entries              原生 SessionEntry[]，根到 leaf 的活跃分支
-state                   经公开 API 可读取的状态，如 idle/model
+state                   经公开 API 可读取的状态，如 idle/model/thinkingLevel/thinkingLevels
+models[i]               可选：当前可用模型目录白名单 {provider, id, name}（只用于展示，不含鉴权/URL；
+                        snapshotId 与 sameState 不包含它）
 source
   piVersion
   runtimeId
@@ -133,6 +135,7 @@ source
 - active branch 不等于全部 session 文件，也不等于最终 LLM prompt；压缩、context edit 和运行时投影由 pi 管理。
 - 优先从 extension 的公开 sessionManager 读取。拿不到字段时明确缺省，不自行猜路径、解析内部对象或伪造字段。
 - 采集前后核对会话/分支一致性；changed_during_capture 快照只能用于诊断，需重新获取。snapshotId 的缓存及验证由 PiAdapter 封装，不能仅用 leafId 当完整 revision。
+- `state.thinkingLevel` 来自公开 `ctx.thinkingLevel`（pi 已按原生配置/模型规则解析后的实际生效值），`state.thinkingLevels` 按当前模型的 `reasoning` 与公开 `thinkingLevelMap` 计算；`models` 取自 `ctx.scopedModels`（非空时）或 `ctx.modelRegistry.getAvailable()`，只保留 `provider/id/name` 白名单字段。模型切换会按 pi 原生规则联动 thinking 等级，快照如实反映联动后的状态。模型目录在会话启动 / `/reload` 时刷新。
 - context 默认完整活跃分支；无需在每个 heartbeat 重传。完整不意味着包含密钥、环境变量、UI 对象或不可序列化 ctx。
 - 查询历史结果时 afterSnapshot 表示执行后的证据，currentSnapshot 是新观察；若历史快照未保留，明确缺失，不能用当前快照冒充。
 - 大快照无需每次耐久保存多份。操作日志可保存足以核验的终态与分支证据；恢复时取当前快照。没有足够历史证据则不自动提交旧业务结果。
@@ -141,13 +144,15 @@ source
 - 升级后第一份有效快照整体替换旧卡片，包括旧 pending 和父 session 遗留项；取消旧隐藏策略，因此当前分支上的旧隐藏消息也会显示。无效、不完整或其他 session 的快照不能清空缓存。
 - 断联/未启动时本地记录只作离线缓存，不可用来推断操作目标；重连后刷新。操作 checkpoint 不得覆盖新快照的历史，只恢复草稿、恢复文本和幂等信息。未决操作期间继续冻结视图，保持既有结果确认流程；解锁后采用当前原生分支。
 
-建议完整快照发送节点：握手完成、重连、操作终态、session 变化、显式 `session.snapshot`。高频流事件先合并；第一版不设计增量一致性算法。
+建议完整快照发送节点：握手完成、重连、操作终态、session 变化、模型或 thinking 选择变化、显式 `session.snapshot`。高频流事件先合并；第一版不设计增量一致性算法。
 
 首期 method registry：
 
 | method/version | 参数 | 结果与副作用 |
 |---|---|---|
 | `session.snapshot/1` | `{}` | 只读全量快照，可重新请求 |
+| `session.setModel/1` | `{provider,id}` | 通过公开 `pi.setModel()` 实时切换当前会话模型，允许 busy；模型必须存在于可用目录且有鉴权；若切换前的 thinking 等级被目标模型支持，则经 `pi.setThinkingLevel()` 重新应用以保留选择，只有不支持时才保留 pi 原生重置/夹紧结果；成功须核验 session 不变、分支追加对应 `model_change`（及 thinking 变更）、最终 thinking 受目标模型支持；同值返回 effect=none |
+| `session.setThinkingLevel/1` | `{level}` | 通过公开 `pi.setThinkingLevel()` 切换当前会话 thinking 等级，允许 busy；等级须受当前模型支持（不静默 clamp）；成功须核验分支追加对应 `thinking_level_change`；同值返回 effect=none |
 | `conversation.rewind/1` | `{targetEntryId}` | 交互式 TUI（probe 通过）/ session v3+；非 busy、完整稳定观察、目标 parent 安全才执行；终态含目标 id 和快照 |
 | `conversation.forkAtTurn/1` | `{targetEntryId,turnLeafId}` | 在独立副本内执行；完整 turn（含 tools）按原生身份匹配；`ctx.fork(position:"at",withSession)`；耐久 handoff 终态含目标 id、turn leaf、新 sessionId 与历史快照；取消/替换异常也用同一 ticket 记录 |
 | `operation.reconcile/1` | `{operationIds:[...]}`（1–128 个唯一 id） | 耐久的日志元数据操作；只在这些执行已确认结束时解除运行时锁；返回相同 id 列表和当前快照；不执行原请求、不把其未知结果改写为成功 |
@@ -203,7 +208,7 @@ UI 本地应用的幂等标记与业务状态一起持久化；LOCAL_CONFLICT/LO
 ```
 
 - `agent_start` 创建 runId；`agent_end` 只采集结束原因；`agent_settled` 发送一次事件并清除本次运行。outcome 为 `completed | error | aborted`。没有本实例的 start 不补造完成。
-- IDE 按认证 `(tabKey,runtimeId,runId)` 记忆近期事件并去重；aborted 不提醒。正常/错误结束按两个默认关闭的独立开关播放系统提示音、请求后台应用图标提醒；不发完成 balloon、不抢焦点。
+- IDE 按认证 `(tabKey,runtimeId,runId)` 记忆近期事件并去重；aborted 不提醒。正常/错误结束按两个默认关闭的独立开关播放系统提示音、请求图标提醒（按该项目窗口是否在前台判断，应用在前台但焦点在另一个项目窗口时也提醒）；不发完成 balloon、不抢焦点。
 - 完成事件不是 bridge operation 结果；不得修改操作状态、日志、资源锁或 handoff。快照 idle、断连、操作终态不推断为 agent 完成。
 - 完成事件仅在已 welcome 的连接上发送，不耐久、不重放；断连时可能遗漏提醒。重连快照不补响。IDE 丢弃已退休连接的事件。
 
@@ -236,7 +241,7 @@ UI 本地应用的幂等标记与业务状态一起持久化；LOCAL_CONFLICT/LO
 
 参考 pi 1.5.x（本机核对 1.5.0，并对照 1.5.1/1.5.2 变更记录）的 `docs/rpc.md`、`docs/session-format.md`、`docs/extensions.md` 及对应分发/导航源码。未据此声称其他大版本兼容。
 
-能力门控不绑定精确 pi 版本号：probe 通过且原生 session 格式为 v3+ 即声明 `conversation.rewind` / `conversation.forkAtTurn`；hello 与 snapshot 中的 `piVersion` 只用于诊断，不参与放行。pi 变更导致实际 API 不兼容时，由前置/后置核验返回明确失败（UNSUPPORTED / POSTCONDITION_FAILED），而不是在启动阶段静默关闭全部能力。probe 未完成/失败仍不声明操作能力。单元契约与真实 TUI smoke 是不同验证层；未执行 smoke 不能声称真实 TUI 兼容已通过。
+能力门控不绑定精确 pi 版本号：probe 通过且原生 session 格式为 v3+ 即声明 `conversation.rewind` / `conversation.forkAtTurn`；hello 与 snapshot 中的 `piVersion` 只用于诊断，不参与放行。`session.setModel` / `session.setThinkingLevel` 另需可写的本地操作日志以及公开 `pi.setModel`/`pi.setThinkingLevel`、`ctx.modelRegistry`、`ctx.thinkingLevel` 可用；缺失时 UI 禁用并在前置核验明确拒绝。pi 变更导致实际 API 不兼容时，由前置/后置核验返回明确失败（UNSUPPORTED / POSTCONDITION_FAILED），而不是在启动阶段静默关闭全部能力。probe 未完成/失败仍不声明操作能力。单元契约与真实 TUI smoke 是不同验证层；未执行 smoke 不能声称真实 TUI 兼容已通过。
 
 首期参数：单帧默认 32 MiB、发送队列默认 64 MiB（最多 128 帧）、extension 待处理帧最多 128 个；IDE socket reader 等待后台消费，快照与 UI 通知分别合并。extension 以 `PI_BRIDGE_MAX_FRAME_BYTES` / `PI_BRIDGE_MAX_QUEUE_BYTES` / `PI_BRIDGE_MAX_JOURNAL_BYTES` 配置预算；IDE 以 `pi.bridge.maxFrameBytes` / `pi.bridge.maxQueueBytes` / `pi.bridge.maxJournalBytes` 系统属性配置。两端日志默认各 512 MiB。
 

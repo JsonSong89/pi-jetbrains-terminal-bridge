@@ -70,7 +70,7 @@ def run_smoke(binary, operation):
         agent.mkdir()
         (agent / "settings.json").write_text(json.dumps({"quietStartup": True}))
         extension = root / "bridge.ts"
-        extension.write_text(resource.read_text().replace("@EXTENSION_VERSION@", "12"))
+        extension.write_text(resource.read_text().replace("@EXTENSION_VERSION@", "16"))
         evidence = root / "evidence.jsonl"
         guard = root / "guard.ts"
         guard.write_text('''import { appendFileSync } from "node:fs";

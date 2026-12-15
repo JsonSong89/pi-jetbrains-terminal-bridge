@@ -76,7 +76,8 @@ class PiTerminalService(private val project: Project) : Disposable {
         tabName: String,
         piSessionId: String,
         title: String,
-        forkSourceFile: String? = null
+        forkSourceFile: String? = null,
+        freshSession: Boolean = false
     ) {
         val existing = sessions[conversationId]
         if (existing != null && isTerminalAlive(existing)) {
@@ -92,7 +93,7 @@ class PiTerminalService(private val project: Project) : Disposable {
             val workingDir = project.basePath ?: System.getProperty("user.home")
             createTerminalTab(conversationId, tabName, workingDir)
             PiStatusWidget.update(project)
-            startPiWithDelay(conversationId, piSessionId, title, workingDir, forkSourceFile)
+            startPiWithDelay(conversationId, piSessionId, title, workingDir, forkSourceFile, freshSession)
         } catch (e: Exception) {
             logger.error("Failed to launch Pi terminal for $tabName", e)
             reset(conversationId, notify = false)
@@ -260,7 +261,8 @@ class PiTerminalService(private val project: Project) : Disposable {
         piSessionId: String,
         title: String,
         workingDir: String,
-        forkSourceFile: String? = null
+        forkSourceFile: String? = null,
+        freshSession: Boolean = false
     ) {
         PiBridgeInstaller.ensureInstalled()
         val endpoint = PiBridgeServer.getInstance(project).ensureStarted()
@@ -272,6 +274,10 @@ class PiTerminalService(private val project: Project) : Disposable {
         // (resume-if-exists / create-if-not) against its own session-dir config,
         // so the plugin never has to predict pi's storage layout.
         val existingFile = if (forkSourceFile == null) findSessionFile(piSessionId, workingDir) else null
+        // --model / --thinking define a brand-new session's defaults only. Resumed
+        // sessions and fork copies restore their recorded branch selection from
+        // session history, so injecting these flags would overwrite it on restart.
+        val injectSessionDefaults = freshSession && forkSourceFile == null && existingFile == null
         val extra = sanitizeExtraArgs(settings.extraArgs)
         if (extra.dropped.isNotEmpty()) {
             val flags = extra.dropped.distinct().joinToString(", ")
@@ -324,20 +330,22 @@ class PiTerminalService(private val project: Project) : Disposable {
             }
             append(" --name ${quote(title)}")
 
-            val model = if (settings.customModelId.isNotBlank()) {
-                settings.customModelId
-            } else if (settings.model != "Default") {
-                settings.model
-            } else null
+            if (injectSessionDefaults) {
+                val model = if (settings.customModelId.isNotBlank()) {
+                    settings.customModelId
+                } else if (settings.model != "Default") {
+                    settings.model
+                } else null
 
-            if (model != null) {
-                append(" --model ")
-                append(quote(model))
-            }
+                if (model != null) {
+                    append(" --model ")
+                    append(quote(model))
+                }
 
-            if (settings.thinkingLevel != "Default" && settings.thinkingLevel.isNotBlank()) {
-                append(" --thinking ")
-                append(quote(settings.thinkingLevel))
+                if (settings.thinkingLevel != "Default" && settings.thinkingLevel.isNotBlank()) {
+                    append(" --thinking ")
+                    append(quote(settings.thinkingLevel))
+                }
             }
 
             if (extra.kept.isNotBlank()) {

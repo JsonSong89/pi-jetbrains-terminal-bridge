@@ -34,13 +34,15 @@
     <h3>What you get</h3>
     <ul>
         <li><b>Persistent conversations</b> — sessions survive IDE restarts; click to relaunch and resume. Terminals are not auto-revived on startup.</li>
-        <li><b>Live bridge</b> — working/idle badges, current model, and session switches (<code>/new</code>, <code>/fork</code>, <code>/resume</code>) reflected in the IDE panel in real time; old sessions archived and resumable</li>
+        <li><b>Live bridge</b> — working/idle badges, live model and thinking level controls in the prompt footer (compact model field with a wider fuzzy-searchable dropdown; thinking names always shown in full; preserves the current thinking level on model switch when supported), and session switches (<code>/new</code>, <code>/fork</code>, <code>/resume</code>) reflected in the IDE panel in real time; old sessions archived and resumable</li>
         <li><b>One-click launch</b> from the toolbar in a dedicated Terminal tab</li>
         <li><b>Send to Pi</b> — select code, right-click, and send a file reference (<code>@path/file.go#L10-25</code>) to Pi's input. The panel input also has a context menu and accepts files dropped from the Project view.</li>
+        <li><b>Open path from clipboard</b> — <code>Ctrl+Alt+Shift+P</code> opens a single clipboard file path with optional line (<code>:line</code>, <code>#L</code>, <code>file://</code>); no-op when the clipboard is not a path.</li>
+        <li><b>Prompt font choice</b> — pick a physical font for the prompt input independently of conversation text; families containing Chinese glyphs are marked 汉 so the caret aligns with glyphs.</li>
         <li><b>Immediate VFS refresh</b> when Pi writes a file — no waiting on the IDE's ~10s disk poll; optionally also open the file</li>
         <li><b>Fork / Rewind</b> on every message card — <b>Fork</b> starts a new conversation at that message: history up to and including the message and its full reply is kept, everything after is dropped, and the input stays empty. <b>Rewind</b> stays in the same session and moves the branch back to <i>before</i> that message (pi's <code>/tree</code>), pre-filling the panel input with its text for re-sending. The two are deliberately different.</li>
         <li><b>History straight from Pi's branch</b> — message cards come from the current native active branch in original entry order; long messages collapse to four lines, and a per-message rail plus <code>Alt+Up</code> / <code>Alt+Down</code> let you jump back through a long session.</li>
-        <li><b>Completion alerts</b> — optional system sound in foreground/background and taskbar / Dock attention in the background; normal completion and errors only, manual aborts stay silent. Platform settings apply.</li>
+        <li><b>Completion alerts</b> — optional system sound in foreground/background and taskbar / Dock attention whenever that conversation's project window is not focused (another project window in the same IDE counts); normal completion and errors only, manual aborts stay silent. Platform settings apply.</li>
         <li><b>Flexible configuration</b> for models, thinking levels, and launch options</li>
     </ul>
 
@@ -59,8 +61,9 @@
         <li><code>Alt+Shift+3</code> — Send selection / file to Pi</li>
         <li><code>Ctrl+Alt+Shift+T</code> — Focus the Pi terminal (only while the prompt is focused)</li>
         <li><code>Ctrl+Alt+Shift+E</code> — Focus the Pi prompt (only while a Pi terminal is focused)</li>
+        <li><code>Ctrl+Alt+Shift+P</code> — Open a file path from the clipboard (single path, optional line)</li>
     </ul>
-    <p>Both are rebindable in <b>Settings → Keymap → Pi Terminal Bridge</b>.</p>
+    <p>All shortcuts are rebindable in <b>Settings → Keymap → Pi Terminal Bridge</b>.</p>
 
     <h3>Supported IDEs</h3>
     <p>Works with all JetBrains IDEs: IntelliJ IDEA, GoLand, PyCharm, WebStorm, PhpStorm, CLion, Rider, RubyMine, and more.</p>
@@ -95,13 +98,15 @@
     <h3>还能做什么</h3>
     <ul>
         <li><b>持久会话</b> —— 会话跨 IDE 重启保留；点击即可重新拉起并恢复。启动时不会批量复活终端。</li>
-        <li><b>实时桥接</b> —— working/idle 徽标、当前模型，以及终端内 <code>/new</code>、<code>/fork</code>、<code>/resume</code> 换绑都会同步到 IDE 面板；旧会话归档后仍可恢复</li>
+        <li><b>实时桥接</b> —— working/idle 徽标、输入框左下角的模型与 thinking 等级控件（模型显示紧凑，下拉更宽并支持模糊搜索；thinking 名称完整显示；切换模型时目标模型支持则保留当前选择），以及终端内 <code>/new</code>、<code>/fork</code>、<code>/resume</code> 换绑都会同步到 IDE 面板；旧会话归档后仍可恢复</li>
         <li><b>一键启动</b> —— 工具栏按钮在 Terminal 工具窗中打开专属 Pi 标签页</li>
         <li><b>发送到 Pi</b> —— 选中代码，右键发送文件引用（<code>@path/file.go#L10-25</code>）到 Pi 输入栏。面板输入栏也有右键菜单，并接受从 Project 视图拖入的文件。</li>
+        <li><b>从剪贴板打开路径</b> —— <code>Ctrl+Alt+Shift+P</code> 打开剪贴板里的单条文件路径（可带行号，支持 <code>:line</code>、<code>#L</code>、<code>file://</code>）；不是路径时不动作。</li>
+        <li><b>输入框字体选择</b> —— 输入区可独立于会话正文选择物理字体；含汉字的字体标有「汉」，保证中文光标与字形对齐。</li>
         <li><b>Pi 写完立刻刷新</b> —— 不等 IDEA 大约 10 秒的磁盘轮询；也可选打开该文件</li>
         <li><b>Fork / Rewind</b> —— 每条用户消息卡片都有两个按钮，语义刻意不同：<b>Fork</b> 新开一个会话，保留到该消息（含该轮完整回复）为止，其后历史全部丢弃，输入框留空；<b>Rewind</b> 不换会话，把当前会话的活跃分支退到该消息<b>之前</b>（对应 pi 的 <code>/tree</code>），仅把该消息文本预填到面板输入框供修改重发。</li>
         <li><b>历史直接来自 Pi 的分支</b> —— 消息卡片取自当前原生活跃分支，保留原始条目顺序；超长消息折叠为 4 行，滚动条旁按消息打点的轨道搭配 <code>Alt+↑</code> / <code>Alt+↓</code>，长会话可以随时往回跳。</li>
-        <li><b>完成提醒</b> —— 可选系统提示音（前后台均可）和后台任务栏 / Dock 提醒；正常完成及出错时提醒，主动中止静默，遵守平台设置。</li>
+        <li><b>完成提醒</b> —— 任务栏 / Dock 提醒默认开启：该项目窗口不在前台就提醒（同一 IDE 的另一个项目在前台也算）。系统提示音需单独开启。正常完成及出错时提醒，主动中止静默，遵守平台设置。</li>
         <li><b>灵活配置</b> —— 模型、thinking 级别与启动参数</li>
     </ul>
 
@@ -120,6 +125,7 @@
         <li><code>Alt+Shift+3</code> —— 发送选中内容 / 文件到 Pi</li>
         <li><code>Ctrl+Alt+Shift+T</code> —— 焦点到 Pi 终端（仅在 prompt 输入框内生效）</li>
         <li><code>Ctrl+Alt+Shift+E</code> —— 焦点到 Pi prompt（仅在 Pi 终端内生效）</li>
+        <li><code>Ctrl+Alt+Shift+P</code> —— 从剪贴板打开路径（单条路径，可带行号）</li>
     </ul>
     <p>均可在 <b>Settings → Keymap → Pi Terminal Bridge</b> 中修改。</p>
 
@@ -128,6 +134,22 @@
         ]]></description>
 
     <change-notes><![CDATA[
+    <h3>0.4.2</h3>
+    <ul>
+        <li><b>Live model and thinking controls</b> — the prompt footer now has a compact model field with a wider fuzzy-searchable dropdown and a fully visible thinking-level selector. Both switch the active pi session through public APIs (also while busy) and follow confirmed snapshots. Switching models preserves the current thinking level when the target supports it and resets only when it does not; unsupported levels and unavailable/unauthenticated models are rejected before execution. <code>--model</code> / <code>--thinking</code> now apply to brand-new sessions only.</li>
+        <li><b>Open clipboard paths</b> — new <code>Ctrl+Alt+Shift+P</code> action opens a single clipboard file path with optional line (<code>:line</code>, <code>#L</code>, <code>file://</code>); no-op when the clipboard is not a path.</li>
+        <li><b>Prompt font choice</b> — pick a physical font for the prompt input independently of conversation text; families containing Chinese glyphs are marked 汉 so the caret stays aligned.</li>
+        <li><b>Smarter completion alerts</b> — taskbar / Dock attention now checks that conversation's project window and is on by default; system sound stays opt-in and manual aborts stay silent.</li>
+        <li><b>Fixes</b> — startup sends wait for the v2 hello instead of being lost; conversation dropdown delete hit area / scrollbar overlap; deprecated API compatibility on 2024.3; clipboard parser edge cases. Restart the Pi terminal or run <code>/reload</code> to refresh managed extension v16.</li>
+    </ul>
+    <h4>0.4.2 中文更新</h4>
+    <ul>
+        <li><b>模型与 thinking 等级实时控件</b> —— 输入框左下角新增紧凑模型控件（下拉更宽并支持模糊搜索）和完整显示名称的 thinking 等级下拉。两者通过公开 API 切换当前 pi 会话（忙碌时也可用），值只跟随已确认快照。切换模型时若目标模型支持当前 thinking 等级则保留原选择，不支持时才重置；不支持的等级、未授权或不在目录的模型会在执行前拒绝。<code>--model</code> / <code>--thinking</code> 只用于全新会话。</li>
+        <li><b>从剪贴板打开路径</b> —— 新增 <code>Ctrl+Alt+Shift+P</code> 动作，打开剪贴板里的单条文件路径并可带行号（支持 <code>:line</code>、<code>#L</code>、<code>file://</code>）；不是路径时不动作。</li>
+        <li><b>输入框字体选择</b> —— 输入区可独立于会话正文选择物理字体；含汉字的字体标有「汉」，保证中文光标与字形对齐。</li>
+        <li><b>完成提醒优化</b> —— 任务栏 / Dock 提醒改为判断会话所属项目窗口并默认开启；系统提示音仍需手动开启，主动中止保持静默。</li>
+        <li><b>修复</b> —— 启动阶段发送会等待 v2 hello 到达，不再丢消息；会话下拉删除热区与滚动条遮挡；兼容 2024.3 已废弃 API；剪贴板路径解析边界情况。重启 Pi 终端或执行 <code>/reload</code> 以更新托管 extension v16。</li>
+    </ul>
     <h3>0.4.1</h3>
     <ul>
         <li><b>Fix: a pi patch/minor update no longer disables the bridge.</b> Rewind and Fork no longer require an exact <code>pi 1.5.0</code> version string: they open as soon as the internal command probe succeeds and the native session format is <b>v3 or newer</b>. The pi version is still reported in hello/snapshots for diagnostics, and genuine API incompatibilities now surface as explicit operation errors instead of silently disabling every control action. After upgrading pi (for example 1.5.1 / 1.5.2), restart the Pi terminal or run <code>/reload</code> so the managed extension (v12) is refreshed.</li>
@@ -233,6 +255,13 @@
                 text="Focus Pi Prompt"
                 description="Focus the Pi prompt input. Active only while a Pi terminal tab is focused.">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift E"/>
+        </action>
+
+        <action id="Pi.OpenClipboardPath"
+                class="com.piterminal.bridge.actions.OpenClipboardPathAction"
+                text="Open Path from Clipboard"
+                description="Open the file path currently on the clipboard and jump to a line when present">
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift P"/>
         </action>
 
         <!-- Send selection from editor -->

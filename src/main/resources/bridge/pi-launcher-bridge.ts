@@ -34,16 +34,46 @@ const enabled = () => !!PORT && !!TOKEN && !!TAB_KEY;
 // session format major stays checked, and real incompatibilities surface as
 // operation errors instead of silently disabling every capability up front.
 const supportedSession = header => Number.isSafeInteger(header?.version) && header.version >= 3;
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const thinkingLevelsFor = model => {
+  if (!model?.reasoning) return ["off"];
+  const map = model.thinkingLevelMap;
+  return THINKING_LEVELS.filter(level => {
+    const mapped = map?.[level];
+    if (mapped === null) return false;
+    if (level === "xhigh" || level === "max") return mapped !== undefined;
+    return true;
+  });
+};
+const availableModels = ctx => {
+  try {
+    const scoped = Array.isArray(ctx.scopedModels) ? ctx.scopedModels : [];
+    const source = scoped.length > 0 ? scoped.map(entry => entry?.model) : (ctx.modelRegistry?.getAvailable?.() ?? []);
+    const seen = new Set(), models = [];
+    for (const model of source) {
+      if (!model || typeof model.provider !== "string" || typeof model.id !== "string") continue;
+      const key = model.provider + "\u0000" + model.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      models.push({ provider: model.provider, id: model.id, name: typeof model.name === "string" && model.name ? model.name : model.id });
+    }
+    return models;
+  } catch (_e) { return []; }
+};
 const readSession = ctx => {
   const sm = ctx.sessionManager;
   if (typeof sm?.getBranch !== "function" || typeof sm?.getLeafId !== "function" || typeof ctx.isIdle !== "function") throw error("UNSUPPORTED", "Missing public snapshot APIs");
+  const level = typeof ctx.thinkingLevel === "string" ? ctx.thinkingLevel : undefined;
   return clone({ session: { id: sm.getSessionId(), header: sm.getHeader?.(), file: sm.getSessionFile?.() },
     branch: { leafId: sm.getLeafId(), entries: sm.getBranch() },
-    state: { idle: ctx.isIdle(), pendingMessages: ctx.hasPendingMessages?.() ?? false, model: modelLabel(ctx.model) } });
+    state: { idle: ctx.isIdle(), pendingMessages: ctx.hasPendingMessages?.() ?? false, model: modelLabel(ctx.model),
+      thinkingLevel: level, thinkingLevels: thinkingLevelsFor(ctx.model) },
+    models: availableModels(ctx) });
 };
 const captureSession = (ctx, runtimeId, generation = 0) => {
   const before = readSession(ctx), after = readSession(ctx);
-  const snapshot = { snapshotId: hash({ runtimeId, generation, ...before }), capturedAt: new Date().toISOString(),
+  const { models, ...native } = before;
+  const snapshot = { snapshotId: hash({ runtimeId, generation, ...native }), capturedAt: new Date().toISOString(),
     complete: true, consistency: canonical(before) === canonical(after) ? "stable" : "changed_during_capture", ...before,
     source: { piVersion: PI_VERSION, runtimeId } };
   if (Buffer.byteLength(JSON.stringify(snapshot)) + 8192 > MAX_FRAME) throw error("CONTEXT_TOO_LARGE", "Full session snapshot exceeds frame budget");
@@ -321,16 +351,81 @@ class PiAdapter {
         typeof ctx.ui?.getEditorText === "function" && canonical(before) === canonical(this.read(ctx));
     }).catch(() => false);
   }
-  preflight(request, ctx) {
+  preflight(request, ctx, allowBusy = false) {
     const current = this.capture(ctx);
     if (!this.probePassed || !supportedSession(current.session.header)) throw error("UNSUPPORTED", "Operation requires verified TUI command dispatch and session format v3+");
-    if (!current.state.idle || current.state.pendingMessages) throw error("BUSY", "Pi is busy; no operation was queued");
+    if (!allowBusy && (!current.state.idle || current.state.pendingMessages)) throw error("BUSY", "Pi is busy; no operation was queued");
     if (request.startBefore !== undefined && (!Number.isFinite(request.startBefore) || Date.now() > request.startBefore)) throw error("STALE_CONTEXT", "Operation start deadline expired");
     if (current.consistency !== "stable" || request.context?.sessionId !== current.session.id ||
         request.context?.observedSnapshotId !== current.snapshotId || !this.observations.has(current.snapshotId)) {
       throw error("STALE_CONTEXT", "Session changed since the observed snapshot");
     }
     return current;
+  }
+  sessionPreflight(request, ctx) {
+    const current = this.preflight(request, ctx, true);
+    if (typeof ctx.modelRegistry?.find !== "function" || typeof ctx.modelRegistry?.getAvailable !== "function" ||
+        typeof ctx.thinkingLevel !== "string") throw error("UNSUPPORTED", "Session setting APIs are unavailable");
+    return current;
+  }
+  appendsToBranch(before, after) {
+    const prior = before.branch.entries, next = after.branch.entries;
+    return after.consistency === "stable" && after.session.id === before.session.id &&
+      next.length >= prior.length && canonical(next.slice(0, prior.length)) === canonical(prior);
+  }
+  async setModel(request, ctx, before, markEffect) {
+    const { provider, id } = request.params;
+    const model = ctx.modelRegistry.find(provider, id);
+    if (!model || !availableModels(ctx).some(m => m.provider === provider && m.id === id)) {
+      throw error("TARGET_NOT_FOUND", "Selected model is not in the available catalog");
+    }
+    if (typeof ctx.modelRegistry.hasConfiguredAuth === "function" && !ctx.modelRegistry.hasConfiguredAuth(model)) {
+      throw error("INVALID_ARGUMENT", "No authentication is configured for this model");
+    }
+    const label = `${provider}/${id}`;
+    if (before.state.model === label) {
+      return { status: "succeeded", effect: "none", data: { provider, id }, after: this.capture(ctx) };
+    }
+    const previousLevel = before.state.thinkingLevel;
+    const targetLevels = thinkingLevelsFor(model);
+    const preserveLevel = typeof previousLevel === "string" && targetLevels.includes(previousLevel);
+    markEffect();
+    const applied = await this.pi.setModel(model);
+    if (applied === false) throw error("INVALID_ARGUMENT", "No authentication is configured for this model");
+    // pi.setModel applies per-model/global thinking defaults. Preserve the
+    // previous level when the target model supports it; only otherwise keep
+    // pi's reset/clamped result.
+    if (preserveLevel && ctx.thinkingLevel !== previousLevel) {
+      await this.pi.setThinkingLevel(previousLevel);
+    }
+    const after = this.capture(ctx);
+    const appended = after.branch.entries.slice(before.branch.entries.length);
+    const finalLevel = after.state.thinkingLevel;
+    const levelValid = typeof finalLevel === "string" && targetLevels.includes(finalLevel) &&
+      (!preserveLevel || finalLevel === previousLevel);
+    if (!this.appendsToBranch(before, after) || after.state.model !== label || !levelValid ||
+        !appended.some(e => e.type === "model_change" && e.provider === provider && e.modelId === id)) {
+      throw error("POSTCONDITION_FAILED", "Model selection did not match the executed request", "unknown");
+    }
+    return { status: "succeeded", effect: "applied", data: { provider, id }, after };
+  }
+  async setThinkingLevel(request, ctx, before, markEffect) {
+    const level = request.params.level;
+    if (!before.state.thinkingLevels.includes(level)) {
+      throw error("INVALID_ARGUMENT", "Thinking level is not supported by the current model");
+    }
+    if (before.state.thinkingLevel === level) {
+      return { status: "succeeded", effect: "none", data: { level }, after: this.capture(ctx) };
+    }
+    markEffect();
+    await this.pi.setThinkingLevel(level);
+    const after = this.capture(ctx);
+    const appended = after.branch.entries.slice(before.branch.entries.length);
+    if (!this.appendsToBranch(before, after) || after.state.thinkingLevel !== level ||
+        !appended.some(e => e.type === "thinking_level_change" && e.thinkingLevel === level)) {
+      throw error("POSTCONDITION_FAILED", "Thinking level did not match the executed request", "unknown");
+    }
+    return { status: "succeeded", effect: "applied", data: { level }, after };
   }
   async forkAtTurn(request, ctx, before, markEffect, handoff) {
     if (typeof ctx.fork !== "function" || !before.session.file) throw error("UNSUPPORTED", "Fork requires a persisted session and the public fork API");
@@ -452,6 +547,16 @@ class OperationRuntime {
       validate: params => params && Object.keys(params).length === 1 && typeof params.targetEntryId === "string" && params.targetEntryId.length > 0,
       preflight: (request, ctx) => adapter.preflight(request, ctx),
       execute: (request, ctx, before, markEffect) => adapter.rewind(request, ctx, before, markEffect) });
+    this.register("session.setModel", { version: 1, mutates: true,
+      validate: params => params && Object.keys(params).length === 2 &&
+        typeof params.provider === "string" && params.provider.length > 0 &&
+        typeof params.id === "string" && params.id.length > 0,
+      preflight: (request, ctx) => adapter.sessionPreflight(request, ctx),
+      execute: (request, ctx, before, markEffect) => adapter.setModel(request, ctx, before, markEffect) });
+    this.register("session.setThinkingLevel", { version: 1, mutates: true,
+      validate: params => params && Object.keys(params).length === 1 && typeof params.level === "string" && params.level.length > 0,
+      preflight: (request, ctx) => adapter.sessionPreflight(request, ctx),
+      execute: (request, ctx, before, markEffect) => adapter.setThinkingLevel(request, ctx, before, markEffect) });
   }
   register(method, descriptor) {
     if (!Number.isSafeInteger(descriptor.version) || typeof descriptor.validate !== "function" || typeof descriptor.execute !== "function") throw error("INVALID_ARGUMENT", "Invalid method descriptor");
@@ -665,6 +770,9 @@ export default function (pi) {
       if (writable && adapter.probePassed) {
         capabilities["operation.reconcile"] = [1];
         capabilities["conversation.rewind"] = [1]; capabilities["conversation.forkAtTurn"] = [1];
+        if (typeof pi.setModel === "function" && typeof pi.setThinkingLevel === "function") {
+          capabilities["session.setModel"] = [1]; capabilities["session.setThinkingLevel"] = [1];
+        }
       }
       transport = new Transport(() => frame("hello", { token: TOKEN, tabKey: TAB_KEY, runtimeId,
         piVersion: PI_VERSION, extensionVersion: String(VERSION), capabilities, sessionId }),
@@ -681,7 +789,7 @@ export default function (pi) {
     closed = true; reachable = false; runId = undefined; clearTimeout(snapshotTimer); transport?.close(); adapter.close();
     await journal.close().catch(() => {});
   });
-  for (const name of ["session_tree", "session_compact", "session_info_changed", "message_end", "model_select"]) {
+  for (const name of ["session_tree", "session_compact", "session_info_changed", "message_end", "model_select", "thinking_level_select"]) {
     pi.on(name, () => { adapter.generation++; publishSnapshot(); });
   }
   pi.on("agent_start", (_event, ctx) => {

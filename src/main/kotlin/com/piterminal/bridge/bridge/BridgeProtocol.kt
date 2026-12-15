@@ -81,6 +81,30 @@ data class SessionSnapshot(val raw: JsonObject) {
         raw.get("session") == other.raw.get("session") && raw.get("branch") == other.raw.get("branch") &&
         raw.get("state") == other.raw.get("state")
 
+    private fun stateObject(): JsonObject? = raw.get("state")?.takeIf { it.isJsonObject }?.asJsonObject
+    val model: String? get() = stateObject()?.let { BridgeProtocol.string(it, "model") }
+    val thinkingLevel: String? get() = stateObject()?.let { BridgeProtocol.string(it, "thinkingLevel") }
+    val thinkingLevels: List<String> get() = runCatching {
+        stateObject()?.get("thinkingLevels")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { it.takeIf { p -> p.isJsonPrimitive }?.asString }
+            ?.filter { it.isNotBlank() } ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    data class ModelOption(val provider: String, val id: String, val name: String) {
+        val label: String get() = "$provider/$id"
+    }
+
+    /** Available chat models advertised by the runtime; provider credentials and URLs never cross the wire. */
+    fun models(): List<ModelOption> = runCatching {
+        raw.get("models")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { element ->
+            val m = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+            val provider = BridgeProtocol.string(m, "provider")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = BridgeProtocol.string(m, "id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = BridgeProtocol.string(m, "name")?.takeIf { it.isNotBlank() } ?: id
+            ModelOption(provider, id, name)
+        } ?: emptyList()
+    }.getOrDefault(emptyList())
+
     data class UserEntry(val id: String, val text: String, val timestamp: Long)
     private companion object { val contentRoles = setOf("user", "assistant", "toolResult") }
     fun users(): List<UserEntry> = entries.mapNotNull { element ->
