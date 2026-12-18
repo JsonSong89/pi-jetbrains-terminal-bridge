@@ -126,7 +126,7 @@ ForkWorkflow 已使用通用交接：只捕获 ticket 配置和原生核验证�
 
 ## 8. ForkWorkflow
 
-1. 源 tab 必须具备 fork capability、完整稳定快照、准确 user entryId，且没有未决操作或忙碌。
+1. 源 tab 必须具备 fork capability、完整稳定快照、准确 user entryId，且没有未决操作；所选 turn 必须是静态已完成数据（有后继 user 边界，或源会话已 idle 且无 pendingMessages）。源会话忙碌时仍可 fork 历史 turn，最新正在流式生成的 turn 等结束后才可 fork。
 2. 新目标暂用源原生卡片缓存，草稿为空，不继承隐藏状态；没有提前 subList 裁剪。
 3. 在普通操作日志中先保存 `preparing` reservation（还没有 request），内容包括目标身份/初始视图、源原生文件路径、目标 entryId 与完整 turn branch。
 4. 耐久发布后只启动一次目标 Terminal：`--fork <原生文件完整路径> --session-id <目标id>`。等待快照/能力事件，不用延迟或轮询 session id。准备期点击顶部 Stop fork preparation 图标可停止并保留副本；点击/恢复不会另起目标进程。

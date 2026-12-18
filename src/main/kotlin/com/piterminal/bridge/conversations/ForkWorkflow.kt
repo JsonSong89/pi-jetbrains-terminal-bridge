@@ -25,11 +25,11 @@ class ForkWorkflow(private val project: Project, private val service: PiConversa
             PiBridgeServer.getInstance(project).connection(sourceId)?.supports(METHOD) != true) {
             warn("Fork needs a ready bridge with fork capability and no unresolved source operation."); return null
         }
-        val state = snapshot.raw.getAsJsonObject("state")
-        if (state.get("idle")?.asBoolean != true || state.get("pendingMessages")?.asBoolean == true) {
-            warn("Pi is busy. Fork was not started."); return null
-        }
         val targetEntryId = message.entryId?.takeIf { message.sessionId == snapshot.sessionId }
+        if (targetEntryId != null && snapshot.users().any { it.id == targetEntryId } &&
+            !ForkPolicy.isStaticTurn(snapshot, targetEntryId)) {
+            warn("This turn is still running. Wait for it to finish before forking at this message."); return null
+        }
         val expected = targetEntryId?.let { ForkPolicy.turnBranch(snapshot, it) }
         if (expected == null || snapshot.entries.any { BridgeProtocol.string(it.asJsonObject, "type") == "label" }) {
             warn("Fork needs an exact native message binding and a branch without labels."); return null

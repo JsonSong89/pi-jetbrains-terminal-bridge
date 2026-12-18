@@ -154,10 +154,10 @@ source
 | `session.setModel/1` | `{provider,id}` | 通过公开 `pi.setModel()` 实时切换当前会话模型，允许 busy；模型必须存在于可用目录且有鉴权；若切换前的 thinking 等级被目标模型支持，则经 `pi.setThinkingLevel()` 重新应用以保留选择，只有不支持时才保留 pi 原生重置/夹紧结果；成功须核验 session 不变、分支追加对应 `model_change`（及 thinking 变更）、最终 thinking 受目标模型支持；同值返回 effect=none |
 | `session.setThinkingLevel/1` | `{level}` | 通过公开 `pi.setThinkingLevel()` 切换当前会话 thinking 等级，允许 busy；等级须受当前模型支持（不静默 clamp）；成功须核验分支追加对应 `thinking_level_change`；同值返回 effect=none |
 | `conversation.rewind/1` | `{targetEntryId}` | 交互式 TUI（probe 通过）/ session v3+；非 busy、完整稳定观察、目标 parent 安全才执行；终态含目标 id 和快照 |
-| `conversation.forkAtTurn/1` | `{targetEntryId,turnLeafId}` | 在独立副本内执行；完整 turn（含 tools）按原生身份匹配；`ctx.fork(position:"at",withSession)`；耐久 handoff 终态含目标 id、turn leaf、新 sessionId 与历史快照；取消/替换异常也用同一 ticket 记录 |
+| `conversation.forkAtTurn/1` | `{targetEntryId,turnLeafId}` | 在独立副本内执行；源选择必须是静态已完成的 turn（有后继 user 边界或源会话已 idle 且无 pendingMessages），历史 turn 可在源会话 busy 时 fork，正在运行的最新 turn 等结束后才可 fork；完整 turn（含 tools）按原生身份匹配；`ctx.fork(position:"at",withSession)`；耐久 handoff 终态含目标 id、turn leaf、新 sessionId 与历史快照；取消/替换异常也用同一 ticket 记录 |
 | `operation.reconcile/1` | `{operationIds:[...]}`（1–128 个唯一 id） | 耐久的日志元数据操作；只在这些执行已确认结束时解除运行时锁；返回相同 id 列表和当前快照；不执行原请求、不把其未知结果改写为成功 |
 
-ForkWorkflow 的 Terminal 准备是本地业务阶段：通用 preparation reservation 先落盘，尚无 request 时不发 query；READY 后将同一 id 一次性转换为普通 request。IDE 重开后未发送 preparation 标为 not_sent，不重新启动或执行；已发送只查询原 id。目标面板在核验成功前保留完整副本。取消准备可保留副本；绑定最终会话时不归档中间副本。
+ForkWorkflow 的 Terminal 准备是本地业务阶段：通用 preparation reservation 先落盘，尚无 request 时不发 query；READY 后将同一 id 一次性转换为普通 request。IDE 重开后未发送 preparation 标为 not_sent，不重新启动或执行；已发送只查询原 id。目标面板在核验成功前保留完整副本。取消准备可保留副本；绑定最终会话时不归档中间副本。源会话忙碌时允许 fork 已完成的历史 turn（源文件追加不影响已固化前缀），但最新正在流式生成的 turn 不是静态数据，目标按下前拒绝。
 
 首版 fork 只支持持久会话且没有 label 条目。公开 pi fork 会重建 label/rechain，未实现其核验适配前执行前 UNSUPPORTED。目标 TUI 编辑器必须为空：pi 1.5.x 的 wrapper 会在 withSession 返回后清空 editor，不能先确认“保留非空编辑器”。源 Terminal 输入和 IDEA 草稿不受影响。启动或替换 runtime 补写的 session_info/model_change/thinking_level_change 可跟在已核验 turn 后，其他新增内容不放行。withSession 的历史快照以 `handoff-<nonce>` 标记核验采集来源；它不是连接 runtime 身份，也不作为当前快照投递，当前状态仍由新认证连接独立采集。
 

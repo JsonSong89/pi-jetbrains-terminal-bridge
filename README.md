@@ -94,8 +94,7 @@ then does the panel trim its copy. The intermediate copy is not archived.
 This panel action deliberately differs from native `/fork`'s default edit-before
 behavior.
 
-Fork rejects busy sessions, messages absent from the current native branch, labelled sessions and a target
-TUI editor containing input. Your source Terminal and IDEA draft stay intact.
+Fork accepts historical turns even while the source is busy: only the latest turn that is still streaming is rejected until it finishes (there is no complete reply yet). It also rejects messages absent from the current native branch, labelled sessions and a target TUI editor containing input. Your source Terminal and IDEA draft stay intact.
 During preparation, the toolbar's **Stop fork preparation** icon can stop the
 workflow and keep the full copy. After
 submission, disconnects only query the original operation id; they never start

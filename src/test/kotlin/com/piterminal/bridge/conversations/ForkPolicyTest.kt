@@ -41,6 +41,24 @@ class ForkPolicyTest {
         assertFalse(ForkPolicy.matchesCopy(changed, second, "u2"))
     }
 
+    @Test fun `busy source forks completed history but not the active latest turn`() {
+        val source = snapshot()
+        val busy = SessionSnapshot(source.raw.deepCopy().apply {
+            getAsJsonObject("state").addProperty("idle", false)
+        })
+        assertTrue(ForkPolicy.isStaticTurn(busy, "u1"))
+        assertTrue(ForkPolicy.isStaticTurn(busy, "u2"))
+        assertFalse(ForkPolicy.isStaticTurn(busy, "u3"))
+        assertTrue(ForkPolicy.isStaticTurn(source, "u3"))
+        val pending = SessionSnapshot(source.raw.deepCopy().apply {
+            getAsJsonObject("state").addProperty("pendingMessages", true)
+        })
+        assertFalse(ForkPolicy.isStaticTurn(pending, "u3"))
+        assertTrue(ForkPolicy.isStaticTurn(pending, "u2"))
+        assertFalse(ForkPolicy.isStaticTurn(source, "missing"))
+        assertFalse(ForkPolicy.isStaticTurn(snapshot(tail = false), "u3"))
+    }
+
     @Test fun `startup metadata may follow copied turn but additional replies cannot`() {
         val original = snapshot(tail = false)
         val expected = assertNotNull(ForkPolicy.turnBranch(original, "u2"))

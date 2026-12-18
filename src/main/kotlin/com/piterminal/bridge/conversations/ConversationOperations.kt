@@ -23,6 +23,10 @@ class ConversationOperations(private val project: Project, private val service: 
         if (PiBridgeServer.getInstance(project).connection(tab)?.supports("conversation.rewind") != true || snapshot?.usable != true) {
             return warn("Rewind needs a ready bridge with verified TUI command dispatch. Restart the Pi terminal after updating the extension.")
         }
+        val state = snapshot.raw.getAsJsonObject("state")
+        if (state.get("idle")?.asBoolean != true || state.get("pendingMessages")?.asBoolean == true) {
+            return warn("Pi is busy. Rewind was not started.")
+        }
         if (message.entryId == null || message.sessionId != snapshot.sessionId || c.piSessionId != snapshot.sessionId ||
             snapshot.users().none { it.id == message.entryId }) return warn("This cached message is not on the current Pi branch. Wait for session synchronization before rewinding.")
         val business = JsonObject().apply {

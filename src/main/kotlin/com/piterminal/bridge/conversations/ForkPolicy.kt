@@ -21,6 +21,17 @@ object ForkPolicy {
         }
     }
 
+    /** Historical turns are bounded by a later user entry; only a settled idle session makes the latest turn static. */
+    fun isStaticTurn(snapshot: SessionSnapshot, targetEntryId: String): Boolean {
+        if (!snapshot.usable) return false
+        val users = snapshot.users()
+        val index = users.indexOfFirst { it.id == targetEntryId }
+        if (index < 0) return false
+        if (index < users.lastIndex) return true
+        val state = snapshot.raw.getAsJsonObject("state")
+        return state.get("idle")?.asBoolean == true && state.get("pendingMessages")?.asBoolean != true
+    }
+
     fun matchesCopy(snapshot: SessionSnapshot, expected: JsonObject, targetEntryId: String): Boolean {
         val turn = turnBranch(snapshot, targetEntryId) ?: return false
         return matchesEntries(turn.getAsJsonArray("entries"), expected)
