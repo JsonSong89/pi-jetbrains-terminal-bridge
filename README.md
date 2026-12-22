@@ -196,4 +196,6 @@ Architecture and decision records live in [`docs/tasks/`](docs/tasks/). Notably:
 
 ## License
 
-[MIT](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+[MITNC-1.0](LICENSE) (MIT + NO CLAUDE, `LicenseRef-MITNC-1.0`)

@@ -171,4 +171,6 @@ JDK 21 toolchain，IntelliJ Platform Gradle Plugin 2.x，编译目标 2026.1，`
 
 ## 许可证
 
-[MIT](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+[MITNC-1.0](LICENSE)（MIT + NO CLAUDE，`LicenseRef-MITNC-1.0`）
